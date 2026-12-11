@@ -200,6 +200,10 @@ public class FakeDailyRoutineRepository : IDailyRoutineRepository
                 ? Clone(found)
                 : null);
 
+    public async Task<List<DailyRoutine>> GetRecentForSuggestionsAsync(ObjectId familyId, int limit) =>
+        (await GetAllByFamilyAsync(familyId)).Where(r => r.Status != RoutineStatus.Planned)
+            .OrderByDescending(r => r.Date).Take(Math.Clamp(limit, 1, 30)).ToList();
+
     public Task<List<DailyRoutine>> GetAllByFamilyAsync(
         ObjectId familyId) =>
         Task.FromResult(

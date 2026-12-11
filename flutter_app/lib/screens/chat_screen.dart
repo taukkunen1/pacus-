@@ -25,7 +25,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _messages = <Map<String, dynamic>>[];
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
@@ -38,6 +38,13 @@ class _ChatScreenState extends State<ChatScreen> {
   ];
 
   Timer? _pollTimer;
+  bool _foreground = true;
+  int _idlePolls = 0;
+  int _pollsSinceFull = 0;
+  int _localRevision = 0;
+  String? _serverCursor;
+  String? _lastReadId;
+  final _imageFutures = <String, Future<Uint8List>>{};
   bool _loading = true;
   bool _refreshing = false;
   bool _sending = false;
@@ -50,17 +57,40 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _scrollController.addListener(_handleScroll);
     _loadInitial();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => _refreshNewMessages(),
-    );
+    _schedulePoll();
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    if (!mounted || !_foreground) return;
+    final delay = _idlePolls < 2 ? 2 : (_idlePolls < 5 ? 5 : 10);
+    _pollTimer = Timer(Duration(seconds: delay), () async {
+      await _refreshNewMessages();
+      _schedulePoll();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _pollTimer?.cancel();
+    if (_foreground) {
+      _pollsSinceFull = 5;
+      _idlePolls = 0;
+      _schedulePoll();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
+    _imageFutures.clear();
     _scrollController.removeListener(_handleScroll);
     _messageController.dispose();
     _scrollController.dispose();
@@ -77,6 +107,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .toList();
 
       if (!mounted) return;
+      _serverCursor = loaded.isEmpty ? null : loaded.last['id']?.toString();
       setState(() {
         _messages
           ..clear()
@@ -96,46 +127,65 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _refreshNewMessages() async {
-    if (_loading || _refreshing || (_messages.isEmpty && _error != null)) {
-      return;
-    }
-
+    if (!mounted || !_foreground || _loading || _refreshing || _sending) return;
     _refreshing = true;
+    final revision = _localRevision;
     try {
       final wasNearBottom = _isNearBottom;
-      final data = await widget.api.getList('/chat/messages');
-      final refreshed = data
-          .whereType<Map>()
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
+      // Older requests can change status without gaining a new message ID.
+      // Reconcile the full recent window periodically (and while a request
+      // is pending), while ordinary chat uses the existing incremental API.
+      final pendingRequest = _messages.any((m) =>
+          m['kind'] == 'request' && m['requestStatus'] == 'pending');
+      final full = _serverCursor == null || _pollsSinceFull >= 5 || pendingRequest;
+      final path = full ? '/chat/messages'
+          : '/chat/messages?afterId=${Uri.encodeQueryComponent(_serverCursor!)}';
+      final data = await widget.api.getList(path);
+      final incoming = data.whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item)).toList();
+      if (!mounted || !_foreground) return;
+      if (revision != _localRevision) {
+        _pollsSinceFull = 5;
+        return;
+      }
 
-      if (!mounted) return;
+      if (!full && incoming.isEmpty) {
+        _pollsSinceFull++;
+        _idlePolls++;
+        if (wasNearBottom) await _markReadThroughLastMessage();
+        return;
+      }
 
+      final byId = <String, Map<String, dynamic>>{
+        if (!full) for (final item in _messages) item['id'].toString(): item,
+        for (final item in incoming) item['id'].toString(): item,
+      };
+      final refreshed = byId.values.toList()
+        ..sort((a, b) => a['id'].toString().compareTo(b['id'].toString()));
+      if (refreshed.length > 100) {
+        refreshed.removeRange(0, refreshed.length - 100);
+      }
+      if (incoming.isNotEmpty) _serverCursor = incoming.last['id']?.toString();
+      if (full && incoming.isEmpty) _serverCursor = null;
+      _pollsSinceFull = full ? 0 : _pollsSinceFull + 1;
       final changed = refreshed.length != _messages.length ||
           refreshed.asMap().entries.any((entry) {
             if (entry.key >= _messages.length) return true;
-            final current = _messages[entry.key];
-            final next = entry.value;
-            return current['id']?.toString() != next['id']?.toString() ||
-                current['requestStatus']?.toString() !=
-                    next['requestStatus']?.toString();
+            return jsonEncode(_messages[entry.key]) != jsonEncode(entry.value);
           });
-
-      if (!changed) return;
-
-      setState(() {
-        _messages
-          ..clear()
-          ..addAll(refreshed);
-        _error = null;
-      });
-
+      _idlePolls = changed ? 0 : _idlePolls + 1;
+      if (changed || _error != null) {
+        setState(() {
+          _messages..clear()..addAll(refreshed);
+          _error = null;
+        });
+      }
       if (wasNearBottom) {
-        _scrollToBottom();
+        if (changed) _scrollToBottom();
         await _markReadThroughLastMessage();
       }
     } catch (_) {
-      // A proxima rodada tenta de novo sem interromper a conversa.
+      _idlePolls = 5;
     } finally {
       _refreshing = false;
     }
@@ -148,9 +198,9 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _markReadThroughLastMessage() async {
-    if (_markingRead || _messages.isEmpty) return;
+    if (!mounted || !_foreground || _markingRead || _messages.isEmpty) return;
     final lastId = _messages.last['id']?.toString();
-    if (lastId == null || lastId.isEmpty) return;
+    if (lastId == null || lastId.isEmpty || lastId == _lastReadId) return;
 
     _markingRead = true;
     try {
@@ -158,7 +208,10 @@ class _ChatScreenState extends State<ChatScreen> {
         '/chat/read',
         {'lastMessageId': lastId},
       );
-      widget.onUnreadChanged?.call(_attentionCount(result));
+      if (mounted) {
+        _lastReadId = lastId;
+        widget.onUnreadChanged?.call(_attentionCount(result));
+      }
     } catch (_) {
       // A leitura sera tentada de novo no proximo polling/scroll.
     } finally {
@@ -196,6 +249,9 @@ class _ChatScreenState extends State<ChatScreen> {
       );
 
       if (!mounted) return;
+      _localRevision++;
+      _idlePolls = 0;
+      _schedulePoll();
       setState(() {
         final index = _messages.indexWhere(
           (m) => m['id']?.toString() == updated['id']?.toString(),
@@ -206,7 +262,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
 
       final summary = await widget.api.getMap('/chat/unread-count');
-      widget.onUnreadChanged?.call(_attentionCount(summary));
+      if (mounted) widget.onUnreadChanged?.call(_attentionCount(summary));
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -295,9 +351,25 @@ class _ChatScreenState extends State<ChatScreen> {
     _focusNode.requestFocus();
   }
 
-  Future<Uint8List> _loadChatImage(String messageId) async {
-    final data = await widget.api.getMap('/chat/messages/$messageId/image');
-    return base64Decode(data['image'] as String);
+  Future<Uint8List> _loadChatImage(String messageId) {
+    final cached = _imageFutures[messageId];
+    if (cached != null) return cached;
+    if (_imageFutures.length >= 8) {
+      _imageFutures.remove(_imageFutures.keys.first);
+    }
+    final future = _fetchChatImage(messageId);
+    _imageFutures[messageId] = future;
+    return future;
+  }
+
+  Future<Uint8List> _fetchChatImage(String messageId) async {
+    try {
+      final data = await widget.api.getMap('/chat/messages/$messageId/image');
+      return base64Decode(data['image'] as String);
+    } catch (_) {
+      _imageFutures.remove(messageId);
+      rethrow;
+    }
   }
 
   Future<void> _sendMessage() async {
@@ -315,6 +387,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (!mounted) return;
 
+      _localRevision++;
+      _idlePolls = 0;
       setState(() {
         if (!_messages.any((m) => m['id']?.toString() == sent['id']?.toString())) {
           _messages.add(sent);

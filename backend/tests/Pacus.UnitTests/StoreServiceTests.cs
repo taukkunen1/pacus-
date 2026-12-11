@@ -18,19 +18,9 @@ public class StoreServiceTests
         var pointsService = new PointsService(pointsRepo);
         var auditLogRepo = new FakeAuditLogRepository();
 
-        // Usado somente quando um item concede tempo de tela (ScreenTimeMinutes) --
-        // nenhum teste existente seta esse campo, entao esta dependencia fica ociosa
-        // ate os testes novos de "1 hora de tela" que a usam de proposito.
         var routines = new FakeDailyRoutineRepository();
-        var dailyRoutineService = new DailyRoutineService(
-            routines,
-            new FakeTaskTemplateRepository(),
-            new FakeTaskEventRepository(),
-            new PointsService(new FakePointTransactionRepository()),
-            new FakeSettingsRepository());
-
         var store = new StoreService(
-            storeRepo, pointsService, auditLogRepo, dailyRoutineService, new FakeFamilyTimezoneService());
+            storeRepo, pointsService, auditLogRepo, new FakeFamilyTimezoneService());
         return (store, storeRepo, pointsRepo, routines);
     }
 
@@ -148,17 +138,16 @@ public class StoreServiceTests
     }
 
     [Theory]
-    [InlineData("screen_time", null)]
-    [InlineData("screen_time", 30)]
-    [InlineData("activity", 30)]
-    public async Task RecompensasDeTela_NaoPodemSerCriadas(string category, int? minutes)
+    [InlineData("screen_time")]
+    [InlineData("unknown")]
+    public async Task CategoriasRetiradas_NaoPodemSerCriadas(string category)
     {
         var (store, _, _, _) = BuildSystem();
         var familyId = ObjectId.GenerateNewId();
         await Assert.ThrowsAsync<ValidationException>(() =>
             store.CreateItemAsync(familyId, familyId,
                 new CreateStoreItemRequest("Tempo de tela", null, 100,
-                    category, null, null, ScreenTimeMinutes: minutes)));
+                    category, null, null)));
     }
 
     // Limite diário permanece aplicável às recompensas voluntárias não digitais.
@@ -210,7 +199,7 @@ public class StoreServiceTests
         {
             Id = ObjectId.GenerateNewId(), FamilyId = family,
             Title = "Tempo de tela antigo", Category = "screen_time",
-            Active = true, Cost = 100, ScreenTimeMinutes = 30,
+            Active = true, Cost = 100, LegacyScreenTimeMinutes = 30,
         });
         await Assert.ThrowsAsync<ValidationException>(() =>
             store.RequestRedemptionAsync(family, family, item.Id));
@@ -219,7 +208,7 @@ public class StoreServiceTests
         var pending = await repo.CreateRedemptionAsync(new Pacus.Domain.Entities.Redemption
         {
             Id = ObjectId.GenerateNewId(), FamilyId = family, StoreItemId = item.Id,
-            ItemTitle = item.Title, Cost = 100, ScreenTimeMinutes = 30,
+            ItemTitle = item.Title, Cost = 100, LegacyScreenTimeMinutes = 30,
             RequestedBy = family, Status = RedemptionStatus.Pending,
         });
         await Assert.ThrowsAsync<ValidationException>(() =>

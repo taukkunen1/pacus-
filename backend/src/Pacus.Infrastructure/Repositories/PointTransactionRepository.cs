@@ -56,6 +56,92 @@ public class PointTransactionRepository : IPointTransactionRepository
         });
     }
 
+    public async Task<int> GetTaskRewardAsync(ObjectId familyId, string taskId)
+    {
+        var reward = await _context.PointTransactions.Aggregate()
+            .Match(t => t.FamilyId == familyId && t.TaskId == taskId &&
+                (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal))
+            .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync();
+        return reward?.Total ?? 0;
+    }
+
+    public async Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, UserRole role,
+        string date, int goalMl, int rewardPoints)
+    {
+        using var session = await _context.Database.Client.StartSessionAsync();
+        await session.WithTransactionAsync(async (handle, ct) =>
+        {
+            var wallet = await _context.Pacus.UpdateOneAsync(handle, p => p.FamilyId == familyId,
+                Builders<Domain.Entities.Pacus>.Update.Inc(p => p.WalletSpendVersion, 1), cancellationToken: ct);
+            if (wallet.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
+            var total = await _context.WaterIntakes.Aggregate(handle)
+                .Match(x => x.FamilyId == familyId && x.ActorId == actorId && x.Date == date)
+                .Group(x => 1, g => new { Total = g.Sum(x => x.AmountMl) }).FirstOrDefaultAsync(ct);
+            var taskId = $"water:{actorId}:{date}";
+            var reward = await _context.PointTransactions.Aggregate(handle)
+                .Match(t => t.FamilyId == familyId && t.TaskId == taskId &&
+                    (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal))
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);
+            var effective = reward?.Total ?? 0;
+            var reached = (total?.Total ?? 0) >= goalMl;
+            if (effective < 0) throw new ConflictException("Registro antigo de hidratação requer conferência do extrato.");
+            var delta = reached ? (effective == 0 ? rewardPoints : 0) : (effective > 0 ? -effective : 0);
+            if (delta == 0) return true;
+            var balance = await _context.PointTransactions.Aggregate(handle).Match(t => t.FamilyId == familyId)
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);
+            await _context.PointTransactions.InsertOneAsync(handle, new PointTransaction
+            {
+                Id = ObjectId.GenerateNewId(), FamilyId = familyId, Date = date,
+                TaskId = taskId, TaskTitle = "Meta de hidratação", SourceType = "task", SourceId = taskId,
+                Type = delta > 0 ? PointTransactionType.Award : PointTransactionType.Reversal,
+                Points = delta, BalanceAfter = (balance?.Total ?? 0) + delta,
+                ActorId = actorId, ActorRole = role, CreatedAt = DateTime.UtcNow,
+                Reason = delta > 0 ? "Meta diária registrada" : "Correção de registro desfeito"
+            }, cancellationToken: ct);
+            return true;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
+    public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
+    {
+        using var session = await _context.Database.Client.StartSessionAsync();
+        return await session.WithTransactionAsync(async (handle, ct) =>
+        {
+            var wallet = await _context.Pacus.UpdateOneAsync(handle, p => p.FamilyId == familyId,
+                Builders<Domain.Entities.Pacus>.Update.Inc(p => p.WalletSpendVersion, 1),
+                cancellationToken: ct);
+            if (wallet.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
+            var balance = await _context.PointTransactions.Aggregate(handle)
+                .Match(t => t.FamilyId == familyId)
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) })
+                .FirstOrDefaultAsync(ct);
+            var current = balance?.Total ?? 0;
+            if (target < 0 || target < current)
+                throw new ValidationException("O saldo manual só pode aumentar. Pontos conquistados não podem ser retirados como punição.");
+            var delta = (long)target - current;
+            if (delta > int.MaxValue) throw new ValidationException("Acréscimo de pontos acima do limite.");
+            if (delta == 0) return current;
+            var now = DateTime.UtcNow;
+            var id = ObjectId.GenerateNewId();
+            await _context.PointTransactions.InsertOneAsync(handle, new PointTransaction
+            {
+                Id = id, FamilyId = familyId, Date = date, TaskId = "manual-adjustment",
+                TaskTitle = "Acréscimo manual de saldo", Type = PointTransactionType.Adjustment,
+                SourceType = "adjustment", SourceId = id.ToString(), Points = (int)delta,
+                BalanceAfter = target, ActorId = actorId, ActorRole = UserRole.Adult,
+                CreatedAt = now, Reason = reason ?? "Acréscimo manual de saldo"
+            }, cancellationToken: ct);
+            await _context.AuditLogs.InsertOneAsync(handle, new AuditLog
+            {
+                Id = ObjectId.GenerateNewId(), FamilyId = familyId, Action = "points.manual_adjustment",
+                EntityType = "PointsBalance", EntityId = familyId.ToString(),
+                Details = $"Saldo: {current} -> {target} (delta {delta}, motivo: {reason ?? "nao informado"})",
+                ActorId = actorId, ActorRole = UserRole.Adult, CreatedAt = now
+            }, cancellationToken: ct);
+            return target;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
     public Task<PointTransaction?> GetByIdForFamilyAsync(ObjectId familyId, ObjectId id) =>
         _context.PointTransactions.Find(entry => entry.FamilyId == familyId && entry.Id == id)
             .FirstOrDefaultAsync();

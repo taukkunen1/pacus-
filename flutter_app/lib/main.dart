@@ -23,6 +23,7 @@ class _PacusAppState extends State<PacusApp> {
   static const _themeKey = 'pacus.theme.mode';
 
   final api = PacusApi();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   AuthSession? session;
   ThemeMode themeMode = ThemeMode.system;
   bool loading = true;
@@ -60,8 +61,15 @@ class _PacusAppState extends State<PacusApp> {
   }
 
   Future<void> _logout() async {
-    await api.logout();
-    if (mounted) setState(() => session = null);
+    final confirmed = await api.signOut();
+    if (mounted) {
+      setState(() => session = null);
+      if (!confirmed) {
+        _messenger.currentState?.showSnackBar(const SnackBar(
+          content: Text('Sessão local encerrada. Não foi possível confirmar a revogação no servidor.'),
+        ));
+      }
+    }
   }
 
   @override
@@ -74,6 +82,7 @@ class _PacusAppState extends State<PacusApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: _messenger,
       title: 'PACUS',
       theme: PacusTheme.light(),
       darkTheme: PacusTheme.dark(),

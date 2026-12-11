@@ -29,28 +29,30 @@ public class AuthService : IAuthService
 
     // Mesma mensagem generica do login normal: nao revela que a conta esta bloqueada
     // (evita enumeracao) e o status HTTP continua 401.
-    private void EnsureNotLockedOut(string key, string genericMessage)
+    private async Task ReserveAttemptAsync(string key, string genericMessage)
     {
-        if (_attempts.IsLockedOut(key))
+        if (!await _attempts.TryBeginAsync(key))
             throw new UnauthorizedAccessException(genericMessage);
     }
 
     public async Task<AuthResponse> AdultLoginAsync(string email, string password)
     {
-        var lockKey = $"adult:{(email ?? string.Empty).Trim().ToLowerInvariant()}";
-        EnsureNotLockedOut(lockKey, "Email ou senha invalidos.");
-
-        var user = await _userRepository.GetByEmailAsync(email);
+        var normalizedEmail = (email ?? string.Empty).Trim().ToLowerInvariant();
+        var user = await _userRepository.GetByEmailAsync(normalizedEmail);
+        // Only existing profiles receive durable counters, preventing unbounded
+        // storage from random nonexistent identifiers. IP limiting remains in place.
+        var lockKey = $"adult:{user?.Id}";
+        if (user is not null && user.Role == UserRole.Adult)
+            await ReserveAttemptAsync(lockKey, "Email ou senha invalidos.");
 
         // Mensagem generica de proposito — nao revela se o email existe ou se a senha e que esta errada.
         if (user is null || user.Role != UserRole.Adult || user.PasswordHash is null
             || !_passwordHasher.Verify(user.PasswordHash, password))
         {
-            _attempts.RegisterFailure(lockKey);
             throw new UnauthorizedAccessException("Email ou senha invalidos.");
         }
 
-        _attempts.Reset(lockKey);
+        await _attempts.ResetAsync(lockKey);
         return BuildResponse(user, AdultTokenLifetime);
     }
 
@@ -60,39 +62,37 @@ public class AuthService : IAuthService
             throw new UnauthorizedAccessException("Perfil ou PIN invalidos.");
 
         var lockKey = $"child:{parsedId}";
-        EnsureNotLockedOut(lockKey, "Perfil ou PIN invalidos.");
-
         var user = await _userRepository.GetByIdAsync(parsedId);
+        if (user is not null && user.Role == UserRole.Child)
+            await ReserveAttemptAsync(lockKey, "Perfil ou PIN invalidos.");
 
         if (user is null || user.Role != UserRole.Child || user.PinHash is null
             || !_passwordHasher.Verify(user.PinHash, pin))
         {
-            _attempts.RegisterFailure(lockKey);
             throw new UnauthorizedAccessException("Perfil ou PIN invalidos.");
         }
 
-        _attempts.Reset(lockKey);
+        await _attempts.ResetAsync(lockKey);
         return BuildResponse(user, ChildTokenLifetime);
     }
 
     public async Task<string> ResetAdultPasswordAsync(string email, string recoveryCode, string newPassword)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
-        var lockKey = $"reset:{normalizedEmail}";
-        EnsureNotLockedOut(lockKey, "Email ou codigo de recuperacao invalidos.");
-
         var user = await _userRepository.GetByEmailAsync(normalizedEmail);
+        var lockKey = $"reset:{user?.Id}";
+        if (user is not null && user.Role == UserRole.Adult)
+            await ReserveAttemptAsync(lockKey, "Email ou codigo de recuperacao invalidos.");
 
         // Mensagem generica, mesmo padrao do login -- nao revela se o email existe ou
         // se so o codigo esta errado.
         if (user is null || user.Role != UserRole.Adult || user.RecoveryCodeHash is null
             || !_passwordHasher.Verify(user.RecoveryCodeHash, recoveryCode.Trim().ToUpperInvariant()))
         {
-            _attempts.RegisterFailure(lockKey);
             throw new UnauthorizedAccessException("Email ou codigo de recuperacao invalidos.");
         }
 
-        _attempts.Reset(lockKey);
+        await _attempts.ResetAsync(lockKey);
 
         user.PasswordHash = _passwordHasher.Hash(newPassword);
 

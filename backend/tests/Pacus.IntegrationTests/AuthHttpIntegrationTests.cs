@@ -1,4 +1,11 @@
 using System.IdentityModel.Tokens.Jwt;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using Pacus.Application.Services;
+using Pacus.Infrastructure.Auth;
+using Pacus.Infrastructure.Mongo;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -299,6 +306,70 @@ public class AuthHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
         client.DefaultRequestHeaders.Authorization = null;
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/child/login",
             new { userId = family.ChildUserId, pin = "4321" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task DurableAttemptSlots_AreAtomicAcrossTrackerInstances()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var mongo = factory.Services.GetRequiredService<MongoDbContext>();
+        var key = "child:" + ObjectId.GenerateNewId();
+        var results = await Task.WhenAll(Enumerable.Range(0, 12)
+            .Select(_ => new MongoLoginAttemptTracker(mongo).TryBeginAsync(key)));
+        Assert.Equal(LoginAttemptTracker.MaxFailures, results.Count(x => x));
+        Assert.False(await new MongoLoginAttemptTracker(mongo).TryBeginAsync(key));
+        await mongo.Database.GetCollection<BsonDocument>("login_attempts").UpdateOneAsync(
+            Builders<BsonDocument>.Filter.Eq("_id", key),
+            Builders<BsonDocument>.Update.Set("expiresAt", new BsonDateTime(DateTime.UtcNow.AddSeconds(-1))));
+        Assert.True(await new MongoLoginAttemptTracker(mongo).TryBeginAsync(key));
+    }
+
+    [Fact]
+    public async Task BrowserCookie_RequiresOriginAndMarkerAndSupportsBoundedRenewalAndLogout()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString, "required");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://api.pacus.com.br"),
+            HandleCookies = false
+        });
+        var family = await BootstrapAsync(client);
+        client.DefaultRequestHeaders.Add("Origin", "https://www.pacus.com.br");
+        client.DefaultRequestHeaders.Add("X-Pacus-Client", "web-cookie-v1");
+        var login = await client.PostAsJsonAsync("/api/v1/auth/adult/login",
+            new { email = family.AdultEmail, password = family.AdultPassword });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var body = await login.Content.ReadFromJsonAsync<JsonElement>();
+        var marker = body.GetProperty("token").GetString()!;
+        Assert.StartsWith("cookie:", marker);
+        var setCookie = login.Headers.GetValues("Set-Cookie").Single(h => h.StartsWith("__Host-pacus-session="));
+        var flags = setCookie.ToLowerInvariant();
+        Assert.Contains("httponly", flags);
+        Assert.Contains("secure", flags);
+        Assert.Contains("samesite=strict", flags);
+        Assert.DoesNotContain("domain=", flags);
+        Assert.DoesNotContain(marker, setCookie);
+        client.DefaultRequestHeaders.Add("X-Pacus-Session", marker);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);
+        client.DefaultRequestHeaders.Add("Cookie", setCookie.Split(';')[0]);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/points")).StatusCode);
+        client.DefaultRequestHeaders.Remove("Origin");
+        client.DefaultRequestHeaders.Add("Origin", "https://example.invalid");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);
+        client.DefaultRequestHeaders.Remove("Origin");
+        client.DefaultRequestHeaders.Add("Origin", "https://www.pacus.com.br");
+        var sessions = factory.Services.GetRequiredService<MongoDbContext>().Database.GetCollection<BsonDocument>("browser_sessions");
+        var filter = Builders<BsonDocument>.Filter.Eq("marker", marker);
+        var before = await sessions.Find(filter).SingleAsync();
+        var soon = DateTime.UtcNow.AddHours(1);
+        await sessions.UpdateOneAsync(filter, Builders<BsonDocument>.Update.Set("expiresAt", new BsonDateTime(soon)));
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/points")).StatusCode);
+        var after = await sessions.Find(filter).SingleAsync();
+        Assert.True(after["expiresAt"].AsBsonDateTime.ToUniversalTime() > soon);
+        Assert.Equal(before["absoluteExpiry"], after["absoluteExpiry"]);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/v1/auth/logout", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);
     }
 
     private static async Task<TestFamily> BootstrapAsync(HttpClient client)

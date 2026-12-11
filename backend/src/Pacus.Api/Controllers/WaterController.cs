@@ -20,18 +20,16 @@ public class WaterController : ControllerBase
     private readonly ISettingsRepository _settings;
     private readonly IFamilyTimezoneService _timezone;
     private readonly ICurrentUserService _currentUser;
-    private readonly IPointsService _pointsService;
     private readonly IPointTransactionRepository _pointTransactions;
 
     public WaterController(IWaterIntakeRepository water, ISettingsRepository settings,
         IFamilyTimezoneService timezone, ICurrentUserService currentUser,
-        IPointsService pointsService, IPointTransactionRepository pointTransactions)
+        IPointTransactionRepository pointTransactions)
     {
         _water = water;
         _settings = settings;
         _timezone = timezone;
         _currentUser = currentUser;
-        _pointsService = pointsService;
         _pointTransactions = pointTransactions;
     }
 
@@ -61,7 +59,7 @@ public class WaterController : ControllerBase
             if (existingProfile.RewardPoints > 0
                 && existingEvents.Sum(x => x.AmountMl) >= existingProfile.GoalMl)
             {
-                await EnsureRewardAsync(existing.Date, existingProfile.RewardPoints);
+                await ReconcileRewardAsync(existing.Date, existingProfile);
             }
             return Ok(await BuildDayAsync(existing.Date));
         }
@@ -95,7 +93,7 @@ public class WaterController : ControllerBase
         var afterTotal = afterEvents.Sum(x => x.AmountMl);
         if (profile.RewardPoints > 0 && afterTotal >= profile.GoalMl)
         {
-            await EnsureRewardAsync(date, profile.RewardPoints);
+            await ReconcileRewardAsync(date, profile);
         }
 
         return Ok(await BuildDayAsync(date));
@@ -114,7 +112,7 @@ public class WaterController : ControllerBase
         var profile = await GetWaterProfileAsync(_currentUser.UserId);
         var remaining = await _water.GetByDateAsync(_currentUser.FamilyId, date, _currentUser.UserId);
         if (remaining.Sum(x => x.AmountMl) < profile.GoalMl)
-            await EnsureReversalAsync(date);
+            await ReconcileRewardAsync(date, profile);
 
         return Ok(await BuildDayAsync(date));
     }
@@ -159,50 +157,12 @@ public class WaterController : ControllerBase
 
     private string WaterTaskId(string date) => $"water:{_currentUser.UserId}:{date}";
 
-    private async Task<int> GetEffectiveRewardAsync(string date)
-    {
-        var taskId = WaterTaskId(date);
-        var transactions = await _pointTransactions.GetAllByFamilyAsync(_currentUser.FamilyId);
-        return transactions
-            .Where(x => x.TaskId == taskId
-                && (x.Type == PointTransactionType.Award || x.Type == PointTransactionType.Reversal))
-            .Sum(x => x.Points);
-    }
+    private Task<int> GetEffectiveRewardAsync(string date) =>
+        _pointTransactions.GetTaskRewardAsync(_currentUser.FamilyId, WaterTaskId(date));
 
-    private async Task EnsureRewardAsync(string date, int rewardPoints)
-    {
-        if (await GetEffectiveRewardAsync(date) > 0) return;
-
-        await _pointsService.RecordAsync(
-            _currentUser.FamilyId,
-            null,
-            date,
-            WaterTaskId(date),
-            "Meta de hidratação",
-            PointTransactionType.Award,
-            rewardPoints,
-            _currentUser.UserId,
-            _currentUser.Role,
-            "Meta diária de hidratação do perfil concluída");
-    }
-
-    private async Task EnsureReversalAsync(string date)
-    {
-        var effectiveReward = await GetEffectiveRewardAsync(date);
-        if (effectiveReward <= 0) return;
-
-        await _pointsService.RecordAsync(
-            _currentUser.FamilyId,
-            null,
-            date,
-            WaterTaskId(date),
-            "Meta de hidratação",
-            PointTransactionType.Reversal,
-            -effectiveReward,
-            _currentUser.UserId,
-            _currentUser.Role,
-            "Registro desfeito; meta de hidratação do perfil incompleta");
-    }
+    private Task ReconcileRewardAsync(string date, WaterProfileSettings profile) =>
+        _pointTransactions.ReconcileWaterRewardAsync(_currentUser.FamilyId, _currentUser.UserId,
+            _currentUser.Role, date, profile.GoalMl, profile.RewardPoints);
 
     public record AddWaterRequest(int AmountMl, string EventId);
 }

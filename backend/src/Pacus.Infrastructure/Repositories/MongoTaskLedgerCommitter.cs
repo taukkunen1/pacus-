@@ -69,6 +69,13 @@ public sealed class MongoTaskLedgerCommitter : ITaskLedgerCommitter
 
             if (delta is not null)
             {
+                // Serialize ledger mutations with shop and pet spending.
+                var wallet = await _context.Pacus.UpdateOneAsync(session,
+                    p => p.FamilyId == routine.FamilyId,
+                    Builders<Pacus.Domain.Entities.Pacus>.Update.Inc(p => p.WalletSpendVersion, 1));
+                if (wallet.MatchedCount != 1)
+                    throw new ConflictException("Carteira indisponível. Atualize e tente novamente.");
+
                 // Saldo oficial e a soma do ledger. Snapshot balanceAfter usa a mesma
                 // visao transacional; escritas de outras origens podem criar snapshots
                 // de exibicao defasados, mas nao alteram a soma oficial.

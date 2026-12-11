@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'models.dart';
+import 'api_client_stub.dart' if (dart.library.js_interop) 'api_client_web.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, [this.statusCode]);
@@ -17,7 +18,8 @@ class _ReadSnapshot {
 }
 
 class PacusApi {
-  PacusApi({http.Client? client}) : _client = client ?? http.Client();
+  PacusApi({http.Client? client}) : _client = client ?? createPacusClient(cookieMode);
+  static const cookieMode = bool.fromEnvironment('PACUS_COOKIE_SESSIONS');
   static const baseUrl = String.fromEnvironment('PACUS_API_BASE_URL', defaultValue: 'https://pacus-pacus-api.fly.dev/api/v1');
   static const _tokenKey = 'pacus.auth.token', _roleKey = 'pacus.auth.role', _userIdKey = 'pacus.auth.userId', _nameKey = 'pacus.auth.name';
   static const _routineCacheKey = 'pacus.today.cache.v1';
@@ -90,6 +92,12 @@ class PacusApi {
     await prefs.reload();
     final token = prefs.getString(_tokenKey);
     if (token == null || token.isEmpty) return null;
+    if (token.startsWith('cookie:') != cookieMode) {
+      _boundToken = token;
+      _sessionClosed = false;
+      await logout();
+      return null;
+    }
     _boundToken = token;
     _sessionClosed = false;
     return AuthSession(token: token, userId: prefs.getString(_userIdKey) ?? '', role: prefs.getString(_roleKey) ?? '', name: prefs.getString(_nameKey) ?? '');
@@ -97,12 +105,42 @@ class PacusApi {
 
   Future<AuthSession> loginAdult(String email, String password) async {
     final session = AuthSession.fromJson(await request('/auth/adult/login', method: 'POST', body: {'email': email.trim(), 'password': password}, authenticated: false));
-    await _persistSession(session); return session;
+    await _establishSession(session); return session;
   }
 
   Future<AuthSession> loginChild(String userId, String pin) async {
     final session = AuthSession.fromJson(await request('/auth/child/login', method: 'POST', body: {'userId': userId.trim(), 'pin': pin.trim()}, authenticated: false));
-    await _persistSession(session); return session;
+    await _establishSession(session); return session;
+  }
+
+  Future<void> _establishSession(AuthSession session) async {
+    if (session.token.isEmpty || session.token.startsWith('cookie:') != cookieMode) {
+      throw const ApiException('Modo de autenticação incompatível. Atualize o aplicativo.');
+    }
+    await _persistSession(session);
+    if (cookieMode) {
+      try {
+        await request('/auth/session');
+      } catch (_) {
+        await logout();
+        throw const ApiException('Não foi possível confirmar a sessão segura do navegador. Tente entrar novamente.');
+      }
+    }
+  }
+
+  Future<bool> signOut() async {
+    var confirmed = true;
+    if (cookieMode && !_sessionClosed && _boundToken != null) {
+      try {
+        await request('/auth/logout', method: 'POST').timeout(const Duration(seconds: 12));
+      } on ApiException catch (e) {
+        confirmed = e.statusCode == 401;
+      } catch (_) {
+        confirmed = false;
+      }
+    }
+    await logout();
+    return confirmed;
   }
 
   Future<void> revokeAllSessions() async {
@@ -335,7 +373,9 @@ class PacusApi {
     }
     final headers = <String, String>{
       if (method != 'GET' || body != null) 'Content-Type': 'application/json',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      if (cookieMode) 'X-Pacus-Client': 'web-cookie-v1',
+      if (cookieMode && token != null && token.isNotEmpty) 'X-Pacus-Session': token,
+      if (!cookieMode && token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
     final uri = Uri.parse('$baseUrl$path');
     final encoded = body == null ? null : jsonEncode(body);

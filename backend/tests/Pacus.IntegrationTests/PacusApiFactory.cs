@@ -8,12 +8,14 @@ public sealed class PacusApiFactory : WebApplicationFactory<Program>
 {
     private readonly string _connectionString;
     private readonly string _databaseName;
+    private readonly string _browserMode;
 
     public string DatabaseName => _databaseName;
 
-    public PacusApiFactory(string connectionString)
+    public PacusApiFactory(string connectionString, string browserMode = "off")
     {
         _connectionString = connectionString;
+        _browserMode = browserMode;
         _databaseName = $"pacus_api_test_{Guid.NewGuid():N}";
     }
 
@@ -32,7 +34,8 @@ public sealed class PacusApiFactory : WebApplicationFactory<Program>
                     ["Jwt:Audience"] = "pacus-clients",
                     ["Jwt:Secret"] =
                         "integration-test-secret-012345678901234567890123456789",
-                    ["Cors:AllowedOrigins"] = "http://localhost:5500"
+                    ["Cors:AllowedOrigins"] = _browserMode == "off" ? "http://localhost:5500" : "https://www.pacus.com.br",
+                    ["PACUS_BROWSER_SESSIONS"] = _browserMode
                 });
         });
     }

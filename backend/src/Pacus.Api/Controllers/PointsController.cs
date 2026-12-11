@@ -17,7 +17,6 @@ public class PointsController : ControllerBase
 {
     private readonly IPointsService _pointsService;
     private readonly IPointTransactionRepository _pointTransactionRepository;
-    private readonly IAuditLogRepository _auditLogRepository;
     private readonly ISettingsRepository _settingsRepository;
     private readonly IFamilyTimezoneService _familyTimezoneService;
     private readonly ICurrentUserService _currentUser;
@@ -25,14 +24,12 @@ public class PointsController : ControllerBase
     public PointsController(
         IPointsService pointsService,
         IPointTransactionRepository pointTransactionRepository,
-        IAuditLogRepository auditLogRepository,
         ISettingsRepository settingsRepository,
         IFamilyTimezoneService familyTimezoneService,
         ICurrentUserService currentUser)
     {
         _pointsService = pointsService;
         _pointTransactionRepository = pointTransactionRepository;
-        _auditLogRepository = auditLogRepository;
         _settingsRepository = settingsRepository;
         _familyTimezoneService = familyTimezoneService;
         _currentUser = currentUser;
@@ -73,50 +70,12 @@ public class PointsController : ControllerBase
     [HttpPost("adjust")]
     public async Task<IActionResult> AdjustBalance([FromBody] SetPointsBalanceRequest request)
     {
-        var currentBalance = await _pointsService.GetBalanceAsync(_currentUser.FamilyId);
-        if (request.Balance < 0 || request.Balance < currentBalance)
-            return BadRequest(new { error = "O saldo manual só pode aumentar. Pontos conquistados não podem ser retirados como punição." });
-        var delta = request.Balance - currentBalance;
-
-        if (delta != 0)
-        {
-            var timezone = await _familyTimezoneService.GetTimezoneAsync(_currentUser.FamilyId);
-            var date = TimezoneHelper.GetOperationalDate(timezone);
-
-            await _pointsService.RecordAsync(
-                _currentUser.FamilyId,
-                dailyRoutineId: null,
-                date: date,
-                taskId: "manual-adjustment",
-                taskTitle: "Ajuste manual de saldo",
-                type: PointTransactionType.Adjustment,
-                points: delta,
-                actorId: _currentUser.UserId,
-                actorRole: _currentUser.Role,
-                reason: request.Reason ?? "Ajuste manual de saldo (migracao de progresso anterior)");
-
-            // Log de auditoria (checklist de seguranca, item A5) — ajuste manual de
-            // saldo e uma acao administrativa sensivel, registrada separada da
-            // propria transacao de pontos (que ja existe em point_transactions).
-            await _auditLogRepository.CreateAsync(new Pacus.Domain.Entities.AuditLog
-            {
-                Id = MongoDB.Bson.ObjectId.GenerateNewId(),
-                FamilyId = _currentUser.FamilyId,
-                Action = "points.manual_adjustment",
-                EntityType = "PointsBalance",
-                EntityId = _currentUser.FamilyId.ToString(),
-                Details = $"Saldo: {currentBalance} -> {request.Balance} (delta {delta}, motivo: {request.Reason ?? "nao informado"})",
-                ActorId = _currentUser.UserId,
-                ActorRole = _currentUser.Role,
-                CreatedAt = DateTime.UtcNow,
-            });
-        }
-
-        // Revisao de API (2026-09-11, achado #3): o novo saldo ja e conhecido --
-        // e exatamente request.Balance, por definicao do delta acima -- entao a
-        // segunda leitura ao banco aqui era so uma query a mais sem necessidade.
+        var timezone = await _familyTimezoneService.GetTimezoneAsync(_currentUser.FamilyId);
+        var balance = await _pointTransactionRepository.IncreaseBalanceToAsync(
+            _currentUser.FamilyId, _currentUser.UserId, request.Balance,
+            TimezoneHelper.GetOperationalDate(timezone), request.Reason);
         var rate = await GetPointToBrlRateAsync();
-        return Ok(new { balance = request.Balance, brl = request.Balance * rate });
+        return Ok(new { balance, brl = balance * rate });
     }
 
     // Antes este valor estava fixo (0.05) direto nos dois endpoints acima, ignorando

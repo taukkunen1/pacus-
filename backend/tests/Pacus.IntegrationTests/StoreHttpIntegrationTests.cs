@@ -677,6 +677,59 @@ public class StoreHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
             i => i.GetProperty("id").GetString() == itemIdA);
     }
 
+    [Fact]
+    public async Task ConcurrentApproval_ChargesOnceAndConsumesStockOnce()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await LoginAdultAsync(client, family);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/points/adjust",
+            new { balance = 100, reason = "teste" })).StatusCode);
+        var itemId = await CreateStoreItemAsync(client, "Passeio", 20, 2);
+        var requested = await client.PostAsJsonAsync("/api/v1/store/redemptions", new { storeItemId = itemId });
+        Assert.Equal(HttpStatusCode.OK, requested.StatusCode);
+        var id = (await requested.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
+            client.PutAsync($"/api/v1/store/redemptions/{id}/approve", null)));
+        Assert.Single(results, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.All(results, r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }));
+        var balance = await client.GetFromJsonAsync<JsonElement>("/api/v1/points");
+        Assert.Equal(80, balance.GetProperty("balance").GetInt32());
+        var db = new MongoClient(_mongo.ConnectionString).GetDatabase(factory.DatabaseName);
+        var item = await db.GetCollection<Pacus.Domain.Entities.StoreItem>("store_items")
+            .Find(x => x.Id == MongoDB.Bson.ObjectId.Parse(itemId)).SingleAsync();
+        Assert.Equal(1, item.Stock);
+        var entries = db.GetCollection<Pacus.Domain.Entities.PointTransaction>("point_transactions");
+        Assert.Equal(1L, await entries.CountDocumentsAsync(t => t.SourceType == "redemption" && t.SourceId == id));
+    }
+
+    [Fact]
+    public async Task ConcurrentDifferentRedemptions_CannotOverspendOrOversell()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await LoginAdultAsync(client, family);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/points/adjust",
+            new { balance = 20, reason = "teste" })).StatusCode);
+        var itemId = await CreateStoreItemAsync(client, "Passeio", 20, 1);
+        async Task<string> Request()
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/store/redemptions", new { storeItemId = itemId });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        }
+        var first = await Request();
+        var second = await Request();
+        var results = await Task.WhenAll(client.PutAsync($"/api/v1/store/redemptions/{first}/approve", null),
+            client.PutAsync($"/api/v1/store/redemptions/{second}/approve", null));
+        Assert.Single(results, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.Single(results, r => r.StatusCode == HttpStatusCode.BadRequest);
+        var balance = await client.GetFromJsonAsync<JsonElement>("/api/v1/points");
+        Assert.Equal(0, balance.GetProperty("balance").GetInt32());
+    }
+
     private async Task EnsureTodayRoutineAsync(
         HttpClient client)
     {

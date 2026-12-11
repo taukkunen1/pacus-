@@ -3,9 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
-import '../brand.dart';
 import '../models.dart';
-import '../ui/pacus_theme_menu.dart';
+import '../ui/pacus_navigation.dart';
 import 'activity_screen.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
@@ -36,7 +35,6 @@ class PacusShell extends StatefulWidget {
 
 class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
   int index = 0;
-  int todayPending = 0;
   int storePending = 0;
   int chatUnread = 0;
   bool refreshingBadges = false;
@@ -87,7 +85,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
       // twice on startup. Chat badge also tracks pending requests.
       await Future.wait<void>([
         _refreshChatBadge(),
-        if (widget.session.isAdult || index != 0) _refreshOtherBadge(),
+        if (widget.session.isAdult) _refreshOtherBadge(),
       ]);
     } finally {
       refreshingBadges = false;
@@ -117,13 +115,6 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
           if (mounted && _foreground && storePending != pending.length) {
             setState(() => storePending = pending.length);
           }
-        } else {
-          final today = await widget.api.getToday();
-          final pending =
-              (today.totalTasks - today.doneTasks).clamp(0, 999).toInt();
-          if (mounted && _foreground && index != 0 && todayPending != pending) {
-            setState(() => todayPending = pending);
-          }
         }
       } catch (_) {
         // Badges operacionais sao informativos e nao bloqueiam o app.
@@ -143,11 +134,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
             api: widget.api,
             session: widget.session,
             onLogout: widget.onLogout,
-            onPendingChanged: (value) {
-              if (mounted && todayPending != value) setState(() => todayPending = value);
-            },
           ),
-          badge: widget.session.isAdult ? 0 : todayPending,
         ),
         _TabSpec(
           'Chat',
@@ -192,81 +179,11 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
     final items = tabs;
     if (index >= items.length) index = 0;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 900;
-        if (wide) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  leading: Padding(
-                    padding: const EdgeInsets.only(top: 14, bottom: 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const PacusBrand(showName: false),
-                        const SizedBox(height: 10),
-                        PacusThemeMenu(
-                          themeMode: widget.themeMode,
-                          onChanged: widget.onThemeChanged,
-                        ),
-                      ],
-                    ),
-                  ),
-                  selectedIndex: index,
-                  onDestinationSelected: _selectTab,
-                  labelType: NavigationRailLabelType.all,
-                  minWidth: 108,
-                  destinations: [
-                    for (final tab in items)
-                      NavigationRailDestination(
-                        icon: _navIcon(tab),
-                        label: Text(tab.label),
-                      ),
-                  ],
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(child: items[index].screen),
-              ],
-            ),
-          );
-        }
-
-        return Scaffold(
-          body: Column(
-            children: [
-              SafeArea(bottom: false, child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [PacusThemeMenu(themeMode: widget.themeMode,
-                    onChanged: widget.onThemeChanged, compact: true)],
-              )),
-              Expanded(child: items[index].screen),
-            ],
-          ),
-          bottomNavigationBar: NavigationBar(
-            labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-            selectedIndex: index,
-            onDestinationSelected: _selectTab,
-            destinations: [
-              for (final tab in items)
-                NavigationDestination(
-                  icon: _navIcon(tab),
-                  label: tab.label,
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _navIcon(_TabSpec tab) {
-    final icon = Icon(tab.icon);
-    if (tab.badge <= 0) return icon;
-    return Badge(
-      label: Text(tab.badge > 99 ? '99+' : tab.badge.toString()),
-      child: icon,
+    return PacusNavigation(
+      items: [for (final tab in items) PacusNavItem(tab.label, tab.icon, badge: tab.badge)],
+      index: index, onSelected: _selectTab,
+      themeMode: widget.themeMode, onThemeChanged: widget.onThemeChanged,
+      body: items[index].screen,
     );
   }
 }

@@ -22,6 +22,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check API and MongoDB
+        env:
+          EXPECTED_RELEASE: ${{ vars.PACUS_EXPECTED_BACKEND_RELEASE }}
         shell: bash
         run: |
           set -euo pipefail
@@ -33,11 +35,18 @@ jobs:
           echo "$METRICS"
           echo "- API health (runner): $METRICS" >> "$GITHUB_STEP_SUMMARY"
           python - "$BODY" <<'PY'
-          import json, sys
+          import json, os, sys
           with open(sys.argv[1]) as body:
               data = json.load(body)
           assert data.get("status") == "ok", data
           assert data.get("database") == "connected", data
+          release = data.get("release", "unknown")
+          mode = data.get("authMode", "unknown")
+          expected = os.environ.get("EXPECTED_RELEASE", "")
+          if expected:
+              assert release == expected, "Backend release mismatch"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(f"- API release: {release}; authentication: {mode}", file=out)
           print("API e MongoDB OK")
           PY
 
@@ -52,7 +61,7 @@ jobs:
           echo "$METRICS"
           echo "- Frontend HTML (runner): $METRICS" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify deployed backend version
+      - name: Verify protected endpoint
         shell: bash
         run: |
           set -euo pipefail
@@ -91,5 +100,5 @@ jobs:
           echo "PACUS production health OK" >> "$GITHUB_STEP_SUMMARY"
           echo "- Frontend: https://www.pacus.com.br" >> "$GITHUB_STEP_SUMMARY"
           echo "- API/MongoDB: healthy" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Backend V2: ativo" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Endpoint protegido: validado" >> "$GITHUB_STEP_SUMMARY"
           echo "- CORS oficial: validado" >> "$GITHUB_STEP_SUMMARY"

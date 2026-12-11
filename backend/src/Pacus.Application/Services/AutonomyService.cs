@@ -85,11 +85,7 @@ public class AutonomyService : IAutonomyService
 
     public async Task<List<RoutineSuggestionResponse>> GetRoutineSuggestionsAsync(ObjectId familyId)
     {
-        var routines = (await _dailyRoutineRepository.GetAllByFamilyAsync(familyId))
-            .Where(r => r.Status != RoutineStatus.Planned)
-            .OrderByDescending(r => r.Date)
-            .Take(30)
-            .ToList();
+        var routines = await _dailyRoutineRepository.GetRecentForSuggestionsAsync(familyId, 30);
 
         var suggestions = new List<RoutineSuggestionResponse>();
         if (routines.Count == 0)
@@ -146,7 +142,7 @@ public class AutonomyService : IAutonomyService
                 "move-" + difficult.TemplateId,
                 "routine-change",
                 "Talvez outro horário funcione melhor",
-                $"\"{difficult.Title}\" tem sido difícil de concluir. Você costuma escolher mais coisas {PeriodLabel(preferredPeriod.Value)}. Quer mover essa tarefa?",
+                $"\"{difficult.Title}\" talvez precise de outro jeito de começar. Você costuma escolher mais coisas {PeriodLabel(preferredPeriod.Value)}. Quer mover essa tarefa?",
                 difficult.TemplateId,
                 preferredPeriod.Value.ToString()));
         }
@@ -162,7 +158,7 @@ public class AutonomyService : IAutonomyService
             suggestions.Add(new RoutineSuggestionResponse(
                 "self-start-" + selfStarted.Key.ToString().ToLowerInvariant(),
                 "insight",
-                "Seu período mais independente",
+                "Um horário que parece funcionar para você",
                 $"Nos últimos dias você começou mais tarefas por conta própria {PeriodLabel(selfStarted.Key)}."));
         }
 
@@ -177,7 +173,7 @@ public class AutonomyService : IAutonomyService
                 "simplify-" + lowCompletion.TemplateId,
                 "routine-change",
                 "Talvez essa tarefa possa ficar mais simples",
-                $"\"{lowCompletion.Title}\" ficou pendente em vários dias. Você pode editar o nome, a descrição ou o horário para deixá-la mais fácil de começar.",
+                $"\"{lowCompletion.Title}\" pode precisar de ajustes. Você pode editar o nome, a descrição ou o horário para deixá-la mais fácil de começar.",
                 lowCompletion.TemplateId));
         }
 

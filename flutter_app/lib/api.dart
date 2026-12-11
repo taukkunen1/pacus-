@@ -48,6 +48,7 @@ class PacusApi {
     if (!_snapshotAllowed(path)) return null;
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       final token = prefs.getString(_tokenKey);
       if (token == null || token.isEmpty) return null;
       final key = '$token|$path';
@@ -174,6 +175,7 @@ class PacusApi {
   Future<DailyRoutine?> readCachedToday(AuthSession session) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       if (session.userId.isEmpty || prefs.getString(_tokenKey) != session.token ||
           prefs.getString(_userIdKey) != session.userId) return null;
       final encoded = prefs.getString(_routineCacheKey);
@@ -198,6 +200,7 @@ class PacusApi {
       if (raw is! Map<String, dynamic> || raw['date'] != _localDate() ||
           raw['id'] == null || raw['tasks'] is! List) return;
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       final userId = prefs.getString(_userIdKey);
       final role = prefs.getString(_roleKey);
       if (prefs.getString(_tokenKey) != expectedToken ||

@@ -24,3 +24,9 @@ Data: 11/12/2026. Revisão técnica e bibliográfica, não certificação juríd
 - Guia de aferição de idade da ANPD, divulgado em dezembro de 2026: avaliar aplicabilidade e prazo informado de 17/03/2027. https://www.gov.br/anpd/pt-br/assuntos/noticias/anpd-publica-guia-sobre-mecanismos-de-afericao-de-idade-e-estende-prazo-para-plataformas-se-adaptarem-a-implantacao-dessas-solucoes
 - Política pública e termos ainda precisam de identificação e contato institucional efetivo do controlador, revisão jurídica, documentação de operadores/transferências internacionais, análise de retenção e atualização do RIPD (incluindo armazenamento local e rascunhos).
 - Dados em mensagens, imagens e textos livres podem incluir informações sensíveis. Evitar coletar dados clínicos e minimizar armazenamento. Não afirmar conformidade integral ou ausência de vulnerabilidades com base apenas no CI.
+
+## Correções em revisão no PR 120
+- Pontos opcionais (0–10), com padrão zero nos formulários; teste de tarefa sem prêmio e rejeição de valores negativos.
+- Ajustes manuais de saldo não permitem redução; teste HTTP de regressão. Reversões para corrigir registros de conclusão, edição e exclusão ainda existem e não devem ser usadas disciplinarmente.
+- Cadastro deixa de criar item de recompensa de tempo de tela; APIs antigas ainda existem para compatibilidade. Rever migração dos itens legados e fluxos de aprovação sem apagar histórico.
+- AAP, Effective Discipline to Raise Healthy Children (2018): https://pubmed.ncbi.nlm.nih.gov/30397164/.

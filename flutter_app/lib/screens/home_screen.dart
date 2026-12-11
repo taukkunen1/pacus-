@@ -36,15 +36,25 @@ class _PendingTaskChange {
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DailyRoutine? routine;
   final _pending = <_PendingTaskChange>[];
+  final _drafts = <Map<String, dynamic>>[];
+  bool _submittingDrafts = false;
+  bool get _draftMode => _fromCache || _drafts.isNotEmpty;
+  bool get _editingLocked => _draftMode || _submittingDrafts;
 
   DailyRoutine? get _visibleRoutine {
     final confirmed = routine;
-    if (confirmed == null || _pending.isEmpty) return confirmed;
+    if (confirmed == null || (_pending.isEmpty && _drafts.isEmpty)) return confirmed;
     return confirmed.withTasks(confirmed.tasks.map((task) {
       var visible = task;
       for (final change in _pending) {
         if (change.routineId == confirmed.id && change.taskId == task.id) {
           visible = visible.withLocalSelection(done: change.done, option: change.option);
+        }
+      }
+      for (final draft in _drafts) {
+        if (draft['taskId'] == task.id && !task.isDeleted) {
+          visible = visible.withLocalSelection(
+              done: draft['done'] as bool?, option: draft['option'] as String?);
         }
       }
       return visible;
@@ -104,9 +114,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (key == lastDayKey) return;
     lastDayKey = key;
     // Never display yesterday's cached tasks as today's routine.
-    if (_fromCache) {
-      setState(() { routine = null; _fromCache = false; loading = true; });
-    }
+    setState(() {
+      routine = null;
+      _drafts.clear();
+      _fromCache = false;
+      loading = true;
+    });
     _load();
   }
 
@@ -121,7 +134,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _load() => widget.api.runRoutineAction(_loadNow);
+  Future<void>? _loadInFlight;
+  Future<void> _load() {
+    final existing = _loadInFlight;
+    if (existing != null) return existing;
+    final next = widget.api.runRoutineAction(_loadNow);
+    _loadInFlight = next;
+    return next.whenComplete(() {
+      if (identical(_loadInFlight, next)) _loadInFlight = null;
+    });
+  }
 
   Future<void> _loadNow() async {
     if (!mounted) return;
@@ -138,7 +160,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final cached = await api.readCachedToday(session);
       if (!mounted) return;
       if (cached != null) {
-        setState(() { routine = cached; loading = false; _fromCache = true; });
+        final drafts = await api.readTaskDrafts(session, cached);
+        if (!mounted) return;
+        setState(() {
+          routine = cached;
+          _drafts..clear()..addAll(drafts);
+          loading = false;
+          _fromCache = true;
+        });
         _notifyPending();
       }
     }
@@ -151,25 +180,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final value = await api.getTodayForHome(expectedToken: session.token);
       if (mounted) {
-        routine = value;
-        _notifyPending();
+        final sameRoutine = routine?.id == value.id && routine?.date == value.date;
+        final drafts = sameRoutine ? null : await api.readTaskDrafts(session, value);
+        if (!mounted) return;
         setState(() {
+          routine = value;
+          if (drafts != null) _drafts..clear()..addAll(drafts);
           loading = false;
           slowLoading = false;
           _fromCache = false;
           error = null;
         });
+        _notifyPending();
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           loading = false;
           slowLoading = false;
-          if (e is ApiException && e.statusCode == 401) {
+          if (e is ApiException && (e.statusCode == 401 || e.statusCode == 403 ||
+              e.message.startsWith('A sessão mudou'))) {
             routine = null;
+            _drafts.clear();
             _fromCache = false;
+          } else if (routine?.date == DateTime.now().toIso8601String().split('T').first) {
+            _fromCache = true;
           }
-          error = _fromCache ? 'Sem conexão com o servidor. Confira a rotina salva e tente atualizar.' : e.toString();
+          error = _fromCache ? 'Sem conexão com o servidor. Você pode registrar rascunhos e enviá-los após reconectar.' : e.toString();
         });
       }
     } finally {
@@ -179,13 +216,135 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _toggleTask(DailyTask task) async {
-    if (_fromCache) return;
+    if (_submittingDrafts) return;
     final current = _visibleRoutine;
     if (current == null) return;
     final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
     if (latest.isEmpty) return;
+    if (_draftMode) {
+      await _recordDraft(task.id, done: !latest.first.isDone);
+      return;
+    }
     await _queueTaskChange(task, _PendingTaskChange(current.id, task.id,
         done: !latest.first.isDone));
+  }
+
+  Future<void> _recordDraft(String taskId, {bool? done, String? option}) async {
+    final confirmed = routine;
+    if (confirmed == null || _submittingDrafts || _pending.isNotEmpty) return;
+    final task = confirmed.tasks.where((t) => t.id == taskId && !t.isDeleted).firstOrNull;
+    if (task == null || (option != null && !task.options.contains(option))) return;
+    final existing = _drafts.indexWhere((d) => d['taskId'] == taskId &&
+        (done != null ? d['done'] is bool : d['option'] is String));
+    final previous = existing < 0 ? null : _drafts[existing];
+    final baseStatus = previous?['baseStatus'] as String? ?? task.status;
+    final baseOption = previous == null ? task.selectedOption : previous['baseOption'];
+    final basePoints = previous?['basePoints'] as int? ?? task.points;
+    final unchanged = done != null
+        ? done == (baseStatus.toLowerCase() == 'done')
+        : option == baseOption;
+    if (!unchanged && existing < 0 && _drafts.length >= 64) {
+      setState(() => error = 'Há muitos rascunhos. Envie ou descarte antes de continuar.');
+      return;
+    }
+    setState(() {
+      if (existing >= 0) _drafts.removeAt(existing);
+      if (!unchanged) {
+        _drafts.add({
+          'taskId': taskId, 'baseStatus': baseStatus, 'baseOption': baseOption,
+          'basePoints': basePoints,
+          if (done != null) 'done': done,
+          if (option != null) 'option': option,
+        });
+      }
+      error = null;
+    });
+    _notifyPending();
+    if (!await widget.api.saveTaskDrafts(widget.session, confirmed,
+        _drafts.map((d) => Map<String, dynamic>.from(d)).toList()) && mounted) {
+      setState(() => error = 'Rascunho apenas nesta tela. O navegador não permitiu salvá-lo.');
+    }
+  }
+
+  Future<void> _discardDrafts() async {
+    final current = routine;
+    if (current == null || _submittingDrafts) return;
+    setState(() => _drafts.clear());
+    _notifyPending();
+    if (!await widget.api.saveTaskDrafts(widget.session, current, []) && mounted) {
+      setState(() => error = 'Não foi possível limpar os rascunhos do aparelho.');
+    }
+  }
+
+  Future<void> _submitDrafts() async {
+    final original = routine;
+    if (original == null || _fromCache || _refreshing || _submittingDrafts ||
+        _pending.isNotEmpty || _drafts.isEmpty) return;
+    setState(() { _submittingDrafts = true; error = null; });
+    final api = widget.api;
+    final session = widget.session;
+    try {
+      await api.runRoutineAction(() async {
+        var current = await api.getTodayForHome(expectedToken: session.token);
+        if (!mounted) return;
+        if (current.id != original.id || current.date != original.date ||
+            current.date != DateTime.now().toIso8601String().split('T').first) {
+          await api.saveTaskDrafts(session, original, []);
+          if (!mounted) return;
+          setState(() {
+            routine = current;
+            _drafts.clear();
+            error = 'O dia mudou. Rascunhos anteriores não foram enviados.';
+          });
+          return;
+        }
+        setState(() => routine = current);
+        for (final draft in List<Map<String, dynamic>>.from(_drafts)) {
+          if (!mounted) return;
+          final task = current.tasks.where((t) =>
+              t.id == draft['taskId'] && !t.isDeleted).firstOrNull;
+          final done = draft['done'] as bool?;
+          final option = draft['option'] as String?;
+          final alreadyApplied = task != null &&
+              (done != null ? task.isDone == done : task.selectedOption == option);
+          final safeBase = task != null && task.points == draft['basePoints'] &&
+              (done != null ? task.status == draft['baseStatus']
+                  : task.selectedOption == draft['baseOption'] && task.options.contains(option));
+          if (!alreadyApplied && !safeBase) {
+            setState(() => error =
+                'Uma tarefa mudou no servidor. Confira os dados e descarte os rascunhos restantes antes de editar novamente.');
+            break;
+          }
+          if (!alreadyApplied) {
+            if (done == true) {
+              current = await api.completeTask(task!.id, expectedToken: session.token);
+            } else if (done == false) {
+              current = await api.reopenTask(task!.id, expectedToken: session.token);
+            } else {
+              current = await api.selectTaskOption(task!.id, option!, expectedToken: session.token);
+            }
+          }
+          if (!mounted) return;
+          setState(() { routine = current; _drafts.remove(draft); });
+          final persisted = await api.saveTaskDrafts(session, original,
+              _drafts.map((d) => Map<String, dynamic>.from(d)).toList());
+          if (!persisted) {
+            if (mounted) setState(() => error = 'Alteração confirmada; não foi possível atualizar o rascunho local.');
+            break;
+          }
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() {
+        _fromCache = true;
+        error = 'Envio não confirmado. Atualize a rotina antes de tentar novamente.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _submittingDrafts = false);
+        _notifyPending();
+      }
+    }
   }
 
   Future<void> _queueTaskChange(DailyTask task, _PendingTaskChange change) async {
@@ -222,6 +381,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _pending.remove(change);
         if (confirmed != null) routine = confirmed;
         if (failure != null) {
+          if (confirmed == null && routine != null) _fromCache = true;
           error = confirmed == null
               ? 'Não foi possível confirmar a alteração. Atualize a rotina e tente novamente.'
               : 'Houve um problema ao salvar. A rotina foi atualizada; confira a tarefa.';
@@ -392,11 +552,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _selectOption(DailyTask task, String option) async {
-    if (_fromCache) return;
+    if (_submittingDrafts) return;
     final current = _visibleRoutine;
     if (current == null) return;
     final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
     if (latest.isEmpty || latest.first.selectedOption == option) return;
+    if (_draftMode) {
+      await _recordDraft(task.id, option: option);
+      return;
+    }
     await _queueTaskChange(task, _PendingTaskChange(current.id, task.id, option: option));
   }
 
@@ -735,7 +899,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        actions: [IconButton(onPressed: _pending.isEmpty ? widget.onLogout : null, tooltip: 'Sair', icon: const Icon(Icons.logout))],
+        actions: [IconButton(onPressed: _pending.isEmpty && !_submittingDrafts ? widget.onLogout : null, tooltip: 'Sair', icon: const Icon(Icons.logout))],
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -754,14 +918,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     MaterialBanner(
                       leading: const Icon(Icons.cloud_off_outlined),
                       content: Text(_refreshing
-                          ? 'Rotina salva no aparelho. Conectando ao servidor…'
-                          : 'Rotina salva no aparelho. Atualize para editar.'),
+                          ? 'Conectando ao servidor. Marcações serão rascunhos neste aparelho.'
+                          : 'Sem conexão. Marcações serão rascunhos até você confirmar o envio.'),
                       actions: [TextButton(onPressed: _refreshing ? null : _load,
                           child: const Text('Atualizar'))],
                     ),
                     const SizedBox(height: 12),
                   ],
-                  if (_pending.isNotEmpty) ...[
+                  if (_drafts.isNotEmpty) ...[
+                    MaterialBanner(
+                      leading: const Icon(Icons.edit_note),
+                      content: Text('${_drafts.length} alteração(ões) em rascunho. Pontos só são confirmados pelo servidor.'),
+                      actions: [
+                        TextButton(onPressed: _fromCache || _refreshing || _submittingDrafts
+                            ? null : _submitDrafts, child: const Text('Enviar')),
+                        TextButton(onPressed: _submittingDrafts ? null : _discardDrafts,
+                            child: const Text('Descartar')),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_pending.isNotEmpty || _submittingDrafts) ...[
                     const LinearProgressIndicator(),
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 6),
@@ -774,24 +951,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _plannedYesterdayCard(),
                   ],
                   const SizedBox(height: 20),
-                  IgnorePointer(ignoring: _fromCache, child: _tasksCard(r)),
+                  IgnorePointer(ignoring: _submittingDrafts, child: _tasksCard(r)),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'morning'),
+                        onPressed: _editingLocked ? null : () => _planDayPeriod(r, 'morning'),
                         icon: const Icon(Icons.wb_sunny_outlined),
                         label: const Text('Planejar minha manhã'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'afternoon'),
+                        onPressed: _editingLocked ? null : () => _planDayPeriod(r, 'afternoon'),
                         icon: const Icon(Icons.light_mode_outlined),
                         label: const Text('Planejar minha tarde'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: _fromCache ? null : () => _planEvening(r),
+                        onPressed: _editingLocked ? null : () => _planEvening(r),
                         icon: const Icon(Icons.nightlight_outlined),
                         label: const Text('Planejar minha noite'),
                       ),
@@ -881,7 +1058,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
             IconButton(
-              onPressed: _createDailyTask,
+              onPressed: _editingLocked ? null : _createDailyTask,
               icon: const Icon(Icons.add_task_rounded),
               tooltip: 'Adicionar tarefa',
             ),
@@ -964,6 +1141,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final description = (task.description ?? '').trim();
 
     final actionMenu = PopupMenuButton<String>(
+      enabled: !_editingLocked,
       tooltip: 'Mais opções',
       onSelected: (value) {
         if (value == 'up') _moveTaskWithinPeriod(task, -1);

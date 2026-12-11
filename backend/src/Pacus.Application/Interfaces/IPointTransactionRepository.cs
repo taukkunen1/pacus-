@@ -8,6 +8,9 @@ public interface IPointTransactionRepository
     Task<PointTransaction> CreateAsync(PointTransaction transaction);
     Task<PointTransaction?> GetByIdForFamilyAsync(ObjectId familyId, ObjectId id);
     Task<int> GetBalanceAsync(ObjectId userId);
+    Task<int> GetTaskRewardAsync(ObjectId familyId, string taskId);
+    Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, Pacus.Domain.Enums.UserRole role,
+        string date, int goalMl, int rewardPoints);
     Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason);
     // Migracao idempotente de registros anteriores ao ledger com sourceType/sourceId.
     Task<long> BackfillSourceReferencesAsync();

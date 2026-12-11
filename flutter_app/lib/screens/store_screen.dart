@@ -71,7 +71,7 @@ class _StoreScreenState extends State<StoreScreen> {
   List<Map<String, dynamic>> _visibleItems(List<dynamic> raw) => raw
       .whereType<Map>()
       .map((entry) => Map<String, dynamic>.from(entry))
-      .where((item) => item['category'] != 'screen_time' && item['screenTimeMinutes'] == null)
+      .where((item) => const {'toy', 'activity', 'other'}.contains(item['category']))
       .toList();
 
   void _snack(String text) {
@@ -212,7 +212,7 @@ class _StoreScreenState extends State<StoreScreen> {
             const SizedBox(height: 14),
             Text('Resgates pendentes (${pending.length})', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
             const SizedBox(height: 10),
-            const Text('Pedidos antigos de tempo de tela podem ser encerrados sem desconto de pontos.'),
+            const Text('Pedidos antigos indisponíveis podem ser encerrados sem desconto de pontos.'),
             const SizedBox(height: 10),
             for (final p in pending)
               Card(

@@ -1,10 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api.dart';
 import '../brand.dart';
@@ -29,25 +26,45 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+class _PendingTaskChange {
+  const _PendingTaskChange(this.routineId, this.taskId, {this.done, this.option});
+  final String routineId, taskId;
+  final bool? done;
+  final String? option;
+}
+
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DailyRoutine? routine;
+  final _pending = <_PendingTaskChange>[];
+
+  DailyRoutine? get _visibleRoutine {
+    final confirmed = routine;
+    if (confirmed == null || _pending.isEmpty) return confirmed;
+    return confirmed.withTasks(confirmed.tasks.map((task) {
+      var visible = task;
+      for (final change in _pending) {
+        if (change.routineId == confirmed.id && change.taskId == task.id) {
+          visible = visible.withLocalSelection(done: change.done, option: change.option);
+        }
+      }
+      return visible;
+    }).toList());
+  }
+
+  void _notifyPending() {
+    final value = _visibleRoutine;
+    if (!mounted || value == null) return;
+    widget.onPendingChanged?.call(widget.session.isAdult ? 0 :
+        math.max(0, value.totalTasks - value.doneTasks));
+  }
   bool loading = true;
+  bool _fromCache = false;
+  bool _refreshing = false;
   String? error;
-  Timer? timer;
-  int? sessionMinutes;
-  DateTime? sessionEndsAt;
-  Duration remaining = Duration.zero;
-  bool sessionPaused = false;
-  bool sessionPersistedOnServer = false;
-  bool completing = false;
   bool slowLoading = false;
-  bool _showFullRoutine = false;
-  bool _adjustingTime = false;
   Timer? slowLoadTimer;
   Timer? dayBoundaryTimer;
   late String lastDayKey;
-
-  String get _sessionKey => 'pacus.flutter.session:${routine?.familyId ?? ''}:${routine?.date ?? ''}';
 
   @override
   void initState() {
@@ -61,7 +78,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    timer?.cancel();
     slowLoadTimer?.cancel();
     dayBoundaryTimer?.cancel();
     super.dispose();
@@ -73,8 +89,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final previousDayKey = lastDayKey;
       _checkDayBoundary();
       if (previousDayKey == lastDayKey) {
-        // Recarrega o estado remoto ao voltar para a aba/app. Assim uma pausa,
-        // retomada ou finalizacao feita em outro dispositivo aparece aqui tambem.
         _load();
       }
     }
@@ -89,6 +103,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final key = _dayKey();
     if (key == lastDayKey) return;
     lastDayKey = key;
+    // Never display yesterday's cached tasks as today's routine.
+    if (_fromCache) {
+      setState(() { routine = null; _fromCache = false; loading = true; });
+    }
     _load();
   }
 
@@ -103,12 +121,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _load() async {
-    if (mounted && routine == null) {
-      setState(() {
+  Future<void> _load() => widget.api.runRoutineAction(_loadNow);
+
+  Future<void> _loadNow() async {
+    if (!mounted) return;
+    final api = widget.api;
+    final session = widget.session;
+    setState(() {
+      _refreshing = true;
+      if (routine == null) {
         loading = true;
         slowLoading = false;
-      });
+      }
+    });
+    if (routine == null) {
+      final cached = await api.readCachedToday(session);
+      if (!mounted) return;
+      if (cached != null) {
+        setState(() { routine = cached; loading = false; _fromCache = true; });
+        _notifyPending();
+      }
     }
 
     slowLoadTimer?.cancel();
@@ -117,21 +149,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final value = await widget.api.getToday();
-      routine = value;
-      await _restoreSession();
-      widget.onPendingChanged?.call(
-        widget.session.isAdult
-            ? 0
-            : math.max(
-                0,
-                value.totalTasks - value.doneTasks,
-              ),
-      );
+      final value = await api.getTodayForHome(expectedToken: session.token);
       if (mounted) {
+        routine = value;
+        _notifyPending();
         setState(() {
           loading = false;
           slowLoading = false;
+          _fromCache = false;
           error = null;
         });
       }
@@ -140,460 +165,77 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           loading = false;
           slowLoading = false;
-          error = e.toString();
+          if (e is ApiException && e.statusCode == 401) {
+            routine = null;
+            _fromCache = false;
+          }
+          error = _fromCache ? 'Sem conexão com o servidor. Confira a rotina salva e tente atualizar.' : e.toString();
         });
       }
     } finally {
       slowLoadTimer?.cancel();
+      if (mounted) setState(() => _refreshing = false);
     }
-  }
-
-  Future<void> _restoreSession() async {
-    final r = routine;
-    timer?.cancel();
-
-    // Sempre zera o estado em memoria antes de restaurar. Isso evita carregar uma
-    // sessao do dia anterior quando a rotina muda na virada do dia.
-    sessionMinutes = null;
-    sessionEndsAt = null;
-    remaining = Duration.zero;
-    sessionPaused = false;
-    sessionPersistedOnServer = false;
-
-    if (r == null) return;
-
-    final serverMinutes = r.gameTimerSessionMinutes;
-    if (serverMinutes != null && serverMinutes > 0) {
-      sessionPersistedOnServer = true;
-      sessionMinutes = serverMinutes;
-
-      // Qualquer cache antigo deixa de ser fonte de verdade assim que o servidor
-      // possui uma sessao persistida.
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_sessionKey);
-
-      final end = r.gameTimerSessionEndsAt;
-      if (end != null) {
-        sessionPaused = false;
-        sessionEndsAt = end;
-        final diff = end.difference(DateTime.now());
-        remaining = diff <= Duration.zero ? Duration.zero : diff;
-        _startTicker();
-        return;
-      }
-
-      final pausedSeconds = r.gameTimerSessionRemainingSeconds ?? 0;
-      if (pausedSeconds > 0) {
-        sessionPaused = true;
-        remaining = Duration(seconds: pausedSeconds);
-        return;
-      }
-
-      // Estado remoto inconsistente/expirado: a proxima acao no backend normaliza.
-      sessionMinutes = null;
-      sessionPersistedOnServer = false;
-      return;
-    }
-
-    // Compatibilidade de transicao: uma sessao iniciada antes desta correcao pode
-    // ainda existir apenas no localStorage. Ela continua funcionando ate terminar,
-    // mas toda sessao nova nasce no backend.
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_sessionKey);
-    if (raw == null) return;
-    final parts = raw.split('|');
-    if (parts.length != 2 && parts.length != 4) {
-      await prefs.remove(_sessionKey);
-      return;
-    }
-
-    final minutes = int.tryParse(parts[0]);
-    final millis = int.tryParse(parts[1]);
-    if (minutes == null || millis == null || minutes <= 0) {
-      await prefs.remove(_sessionKey);
-      return;
-    }
-
-    sessionMinutes = minutes;
-    sessionPersistedOnServer = false;
-
-    if (parts.length == 4 && parts[2] == '1') {
-      final remainingSeconds = int.tryParse(parts[3]) ?? 0;
-      sessionPaused = true;
-      remaining = Duration(seconds: math.max(0, remainingSeconds));
-      if (remaining <= Duration.zero) {
-        await prefs.remove(_sessionKey);
-        sessionMinutes = null;
-        sessionPaused = false;
-      }
-      return;
-    }
-
-    sessionPaused = false;
-    sessionEndsAt = DateTime.fromMillisecondsSinceEpoch(millis);
-    _startTicker();
-  }
-
-  Future<void> _startSession(int minutes) async {
-    final r = routine;
-    if (r == null || minutes <= 0 || minutes > r.availableGameMinutes) return;
-
-    try {
-      final updated = await widget.api.startGameTimerSession(minutes);
-      routine = updated;
-      await _restoreSession();
-      if (mounted) setState(() => error = null);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
-  }
-
-  void _startTicker() {
-    timer?.cancel();
-    _tick();
-    if (sessionEndsAt != null && remaining > Duration.zero) {
-      timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-    }
-  }
-
-  void _tick() {
-    final end = sessionEndsAt;
-    if (end == null) return;
-    final diff = end.difference(DateTime.now());
-    if (diff <= Duration.zero) {
-      remaining = Duration.zero;
-      timer?.cancel();
-      if (mounted) setState(() {});
-      _finishSession();
-      return;
-    }
-    if (mounted) setState(() => remaining = diff);
-  }
-
-  Future<void> _pauseSession() async {
-    if (sessionMinutes == null || sessionPaused) return;
-
-    if (sessionPersistedOnServer) {
-      try {
-        final updated = await widget.api.pauseGameTimerSession();
-        routine = updated;
-        await _restoreSession();
-        if (mounted) setState(() => error = null);
-      } catch (e) {
-        if (mounted) setState(() => error = e.toString());
-      }
-      return;
-    }
-
-    // Sessao local legada, criada antes do deploy desta correcao.
-    final end = sessionEndsAt;
-    if (end == null) return;
-    final diff = end.difference(DateTime.now());
-    final safeRemaining = diff <= Duration.zero ? Duration.zero : diff;
-    timer?.cancel();
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _sessionKey,
-      '${sessionMinutes!}|0|1|${safeRemaining.inSeconds}',
-    );
-
-    if (mounted) {
-      setState(() {
-        sessionPaused = true;
-        sessionEndsAt = null;
-        remaining = safeRemaining;
-      });
-    }
-  }
-
-  Future<void> _resumeSession() async {
-    if (sessionMinutes == null || !sessionPaused || remaining <= Duration.zero) return;
-
-    if (sessionPersistedOnServer) {
-      try {
-        final updated = await widget.api.resumeGameTimerSession();
-        routine = updated;
-        await _restoreSession();
-        if (mounted) setState(() => error = null);
-      } catch (e) {
-        if (mounted) setState(() => error = e.toString());
-      }
-      return;
-    }
-
-    // Sessao local legada, criada antes do deploy desta correcao.
-    final end = DateTime.now().add(remaining);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _sessionKey,
-      '${sessionMinutes!}|${end.millisecondsSinceEpoch}|0|${remaining.inSeconds}',
-    );
-
-    if (mounted) {
-      setState(() {
-        sessionPaused = false;
-        sessionEndsAt = end;
-      });
-    }
-    _startTicker();
-  }
-
-  Future<void> _cancelSession() async {
-    if (sessionMinutes == null || completing) return;
-
-    final refundableMinutes = math.min(
-      sessionMinutes!,
-      (remaining.inSeconds / 60).ceil(),
-    );
-    final usedMinutes = math.max(0, sessionMinutes! - refundableMinutes);
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Encerrar esta sessão?'),
-        content: Text(
-          'Você usou aproximadamente ${_formatMinutes(usedMinutes)}. '
-          '${_formatMinutes(refundableMinutes)} voltarão para o tempo disponível de hoje.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Continuar sessão'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Encerrar e devolver'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    completing = true;
-    timer?.cancel();
-
-    try {
-      if (sessionPersistedOnServer) {
-        final updated = await widget.api.cancelGameTimerSession();
-        routine = updated;
-      } else {
-        // Sessao local antiga: ela nunca reservou saldo no backend, portanto basta
-        // remover o cache local para voltar ao saldo original.
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.remove(_sessionKey);
-      }
-
-      await _restoreSession();
-      if (mounted) setState(() => error = null);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    } finally {
-      completing = false;
-    }
-  }
-
-  Future<void> _finishSession() async {
-    if (completing || sessionMinutes == null) return;
-    completing = true;
-
-    final wasPersistedOnServer = sessionPersistedOnServer;
-    final selectedMinutes = sessionMinutes!;
-
-    try {
-      final updated = wasPersistedOnServer
-          ? await widget.api.finishGameTimerSession()
-          : await widget.api.consumeGameTimer(selectedMinutes);
-
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_sessionKey);
-
-      routine = updated;
-      await _restoreSession();
-      await _playDuck();
-
-      if (!mounted) return;
-      setState(() => error = null);
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('🦆 Quá quá!'),
-          content: Text('Seu tempo terminou. Restam ${_formatMinutes(updated.availableGameMinutes)} hoje.'),
-          actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Entendi'))],
-        ),
-      );
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    } finally {
-      completing = false;
-    }
-  }
-
-  Future<void> _playDuck() async {
-    final player = AudioPlayer(playerId: 'pacus_timer_alarm');
-    try {
-      await player.setVolume(1.0);
-
-      for (var i = 0; i < 3; i++) {
-        await player.stop();
-        await player.play(
-          BytesSource(_duckWav(), mimeType: 'audio/wav'),
-          volume: 1.0,
-        );
-
-        // O alerta sintetizado dura cerca de 620 ms.
-        await Future<void>.delayed(const Duration(milliseconds: 700));
-        await player.stop();
-
-        if (i < 2) {
-          await Future<void>.delayed(const Duration(milliseconds: 180));
-        }
-      }
-    } catch (_) {
-      // O modal visual continua funcionando caso o navegador bloqueie audio.
-    } finally {
-      await player.dispose();
-    }
-  }
-
-  Uint8List _duckWav() {
-    const rate = 22050;
-    const seconds = 0.62;
-    final samples = (rate * seconds).round();
-    final data = ByteData(44 + samples * 2);
-    void ascii(int offset, String s) {
-      for (var i = 0; i < s.length; i++) { data.setUint8(offset + i, s.codeUnitAt(i)); }
-    }
-    ascii(0, 'RIFF'); data.setUint32(4, 36 + samples * 2, Endian.little); ascii(8, 'WAVE');
-    ascii(12, 'fmt '); data.setUint32(16, 16, Endian.little); data.setUint16(20, 1, Endian.little);
-    data.setUint16(22, 1, Endian.little); data.setUint32(24, rate, Endian.little);
-    data.setUint32(28, rate * 2, Endian.little); data.setUint16(32, 2, Endian.little);
-    data.setUint16(34, 16, Endian.little); ascii(36, 'data'); data.setUint32(40, samples * 2, Endian.little);
-    for (var i = 0; i < samples; i++) {
-      final t = i / rate;
-      double burst(double start, double len, double high, double low) {
-        final x = (t - start) / len;
-        if (x < 0 || x > 1) return 0;
-        final env = math.sin(math.pi * x) * (1 - x * .35);
-        final freq = high + (low - high) * x;
-        return math.sin(2 * math.pi * freq * (t - start)) * env;
-      }
-      final v = burst(0, .24, 340, 125) * .72 + burst(.30, .22, 295, 110) * .62;
-      data.setInt16(44 + i * 2, (v.clamp(-1, 1) * 32700).round(), Endian.little);
-    }
-    return data.buffer.asUint8List();
-  }
-
-  Future<void> _adjust(int delta) async {
-    if (!mounted || _adjustingTime) return;
-    setState(() => _adjustingTime = true);
-    try {
-      final updated = await widget.api.adjustGameTimer(delta);
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    } finally {
-      if (mounted) setState(() => _adjustingTime = false);
-    }
-  }
-
-  Future<void> _addCustomTime() async {
-    final selected = await _pickMinutes(
-      title: 'Adicionar tempo',
-      action: 'Adicionar',
-      maxMinutes: 1440,
-    );
-    if (selected != null) await _adjust(selected);
-  }
-
-  Future<void> _startCustomSession(int available) async {
-    final maxMinutes = math.min(60, available);
-    if (maxMinutes < 1) return;
-
-    final selected = await _pickMinutes(
-      title: 'Quanto tempo você quer usar?',
-      action: 'Iniciar',
-      maxMinutes: maxMinutes,
-    );
-    if (!mounted || selected == null) return;
-    await _startSession(selected);
-  }
-
-  Future<int?> _pickMinutes({
-    required String title,
-    required String action,
-    required int maxMinutes,
-  }) {
-    final formKey = GlobalKey<FormState>();
-    int? minutes;
-    return showDialog<int>(
-      context: context,
-      builder: (dialogContext) {
-        void submit() {
-          if (formKey.currentState?.validate() == true) {
-            Navigator.pop(dialogContext, minutes);
-          }
-        }
-
-        return AlertDialog(
-          title: Text(title),
-          content: Form(
-            key: formKey,
-            child: TextFormField(
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              textInputAction: TextInputAction.done,
-              decoration: InputDecoration(
-                labelText: 'Minutos',
-                helperText: 'De 1 a $maxMinutes minutos',
-              ),
-              onChanged: (value) => minutes = int.tryParse(value.trim()),
-              validator: (_) {
-                final value = minutes;
-                if (value == null || value < 1 || value > maxMinutes) {
-                  return 'Digite um número inteiro entre 1 e $maxMinutes.';
-                }
-                return null;
-              },
-              onFieldSubmitted: (_) => submit(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(onPressed: submit, child: Text(action)),
-          ],
-        );
-      },
-    );
   }
 
   Future<void> _toggleTask(DailyTask task) async {
-    final completingTask = !task.isDone;
-    try {
-      if (task.isDone) {
-        await widget.api.reopenTask(task.id);
-      } else {
-        await widget.api.completeTask(task.id);
-      }
-      final updated = await widget.api.getToday();
-      widget.onPendingChanged?.call(
-        widget.session.isAdult ? 0 : math.max(0, updated.totalTasks - updated.doneTasks),
-      );
-      if (!mounted) return;
-      setState(() => routine = updated);
+    if (_fromCache) return;
+    final current = _visibleRoutine;
+    if (current == null) return;
+    final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
+    if (latest.isEmpty) return;
+    await _queueTaskChange(task, _PendingTaskChange(current.id, task.id,
+        done: !latest.first.isDone));
+  }
 
-      if (completingTask && !widget.session.isAdult) {
+  Future<void> _queueTaskChange(DailyTask task, _PendingTaskChange change) async {
+    final api = widget.api;
+    final token = widget.session.token;
+    final isAdult = widget.session.isAdult;
+    setState(() { _pending.add(change); error = null; });
+    _notifyPending();
+
+    await api.runRoutineAction(() async {
+      DailyRoutine? updated;
+      Object? failure;
+      try {
+        if (change.done == true) {
+          updated = await api.completeTask(change.taskId, expectedToken: token);
+        } else if (change.done == false) {
+          updated = await api.reopenTask(change.taskId, expectedToken: token);
+        } else {
+          updated = await api.selectTaskOption(change.taskId, change.option!, expectedToken: token);
+        }
+      } catch (e) {
+        failure = e;
+        // A lost response is not proof of a failed write. Re-read rather than
+        // automatically awarding/reversing points again.
+        if (mounted) {
+          try {
+            updated = await api.getTodayForHome(expectedToken: token);
+          } catch (_) {}
+        }
+      }
+      if (!mounted) return;
+      final confirmed = updated;
+      setState(() {
+        _pending.remove(change);
+        if (confirmed != null) routine = confirmed;
+        if (failure != null) {
+          error = confirmed == null
+              ? 'Não foi possível confirmar a alteração. Atualize a rotina e tente novamente.'
+              : 'Houve um problema ao salvar. A rotina foi atualizada; confira a tarefa.';
+        }
+      });
+      _notifyPending();
+
+      if (failure == null && confirmed != null && change.done == true && !isAdult &&
+          !_pending.any((p) => p.taskId == task.id && p.done == false)) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(pickEffortMessage(task, updated.tasks))),
+          SnackBar(content: Text(pickEffortMessage(task, confirmed.tasks))),
         );
       }
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    });
   }
 
   Future<void> _moveTaskWithinPeriod(DailyTask task, int delta) async {
@@ -618,17 +260,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rebuilt.addAll(items);
     }
 
-    try {
-      await widget.api.request(
-        '/daily-routines/today/order',
-        method: 'PUT',
-        body: rebuilt.map((t) => t.id).toList(),
-      );
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request(
+          '/daily-routines/today/order',
+          method: 'PUT',
+          body: rebuilt.map((t) => t.id).toList(),
+        );
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _createDailyTask() async {
@@ -705,13 +351,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     description.dispose();
     points.dispose();
     if (payload == null || (payload['title']?.toString() ?? '').isEmpty) return;
-    try {
-      await widget.api.request('/daily-tasks', method: 'POST', body: payload);
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks', method: 'POST', body: payload);
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _deleteDailyTask(DailyTask task) async {
@@ -728,23 +378,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (permanent == null) return;
-    try {
-      await widget.api.delete('/daily-tasks/${task.id}?permanent=$permanent');
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.delete('/daily-tasks/${task.id}?permanent=$permanent');
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _selectOption(DailyTask task, String option) async {
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/option', method: 'PUT', body: {'selectedOption': option});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    if (_fromCache) return;
+    final current = _visibleRoutine;
+    if (current == null) return;
+    final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
+    if (latest.isEmpty || latest.first.selectedOption == option) return;
+    await _queueTaskChange(task, _PendingTaskChange(current.id, task.id, option: option));
   }
 
   Future<void> _editDailyTask(DailyTask task) async {
@@ -780,12 +433,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ]),
           ),
           actions: [
-            if (widget.session.isAdult)
-              TextButton.icon(
-                onPressed: () => Navigator.pop(context, {'applyTemplateSupport': true}),
-                icon: const Icon(Icons.sync),
-                label: const Text('Aplicar etapas permanentes a hoje'),
-              ),
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
             FilledButton(
               onPressed: () {
@@ -814,207 +461,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     title.dispose(); description.dispose(); points.dispose();
     if (payload == null) return;
-    if (payload['applyTemplateSupport'] == true) {
+    await widget.api.runRoutineAction(() async {
       if (!mounted) return;
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Atualizar etapas de hoje?'),
-          content: const Text(
-            'Usar as etapas da tarefa permanente somente no dia atual. '
-            'Os pontos, a conclusão e as etapas já marcadas que ainda existirem '
-            'serão preservados. O histórico não será alterado.',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false),
-                child: const Text('Cancelar')),
-            FilledButton(onPressed: () => Navigator.pop(context, true),
-                child: const Text('Aplicar')),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
       try {
-        await widget.api.request(
-          '/daily-tasks/${task.id}/apply-template-support', method: 'POST');
-        final updated = await widget.api.getToday();
-        if (mounted) setState(() { routine = updated; error = null; });
+        await widget.api.request('/daily-tasks/' + task.id, method: 'PUT', body: payload);
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
       } catch (e) {
         if (mounted) setState(() => error = e.toString());
       }
-      return;
-    }
-    try {
-      await widget.api.request('/daily-tasks/' + task.id, method: 'PUT', body: payload);
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
-  }
-
-  // V4: seletor de missao; a ordem da rotina nao e alterada.
-  Future<void> _openStudyMission(DailyTask task) async {
-    DailyTask active = task;
-    bool busy = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheet) {
-          Future<void> save(String path, Map<String, dynamic> body) async {
-            if (busy) return;
-            setSheet(() => busy = true);
-            try {
-              await widget.api.request(path, method: 'PUT', body: body);
-              final updated = await widget.api.getToday();
-              if (!mounted || !sheetContext.mounted) return;
-              setState(() => routine = updated);
-              setSheet(() {
-                active = updated.tasks.firstWhere((t) => t.id == task.id);
-                busy = false;
-              });
-            } catch (e) {
-              if (sheetContext.mounted) {
-                setSheet(() => busy = false);
-                ScaffoldMessenger.of(sheetContext).showSnackBar(
-                  SnackBar(content: Text('Não foi possível salvar: $e')),
-                );
-              }
-            }
-          }
-
-          Future<void> action(String kind, {int? index}) {
-            final body = <String, dynamic>{'action': kind};
-            if (index != null) body['stepIndex'] = index;
-            return save('/daily-tasks/${task.id}/support', body);
-          }
-
-          Future<void> chooseDifficulty() async {
-            final selected = await showDialog<String>(
-              context: sheetContext,
-              builder: (dialogContext) => AlertDialog(
-                title: const Text('Não quero fazer agora'),
-                content: const Text('Tudo bem contar como está se sentindo. Que tal escolher um próximo passo?'),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext, 'postpone'),
-                    child: const Text('Adiar 10 minutos'),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext, 'help'),
-                    child: const Text('Preciso de ajuda'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(dialogContext, 'start'),
-                    child: const Text('Começar pequeno'),
-                  ),
-                ],
-              ),
-            );
-            if (selected != null && sheetContext.mounted) {
-              await action(selected);
-              if (selected == 'help' && sheetContext.mounted) {
-                ScaffoldMessenger.of(sheetContext).showSnackBar(
-                  const SnackBar(content: Text('Pedido de ajuda registrado. Pedir ajuda não tira pontos.')),
-                );
-              }
-            }
-          }
-
-          final steps = active.supportSteps.isNotEmpty
-              ? active.supportSteps
-              : const [
-                  'Preparar o que vou precisar',
-                  'Começar por uma parte pequena',
-                  'Continuar no meu ritmo e pedir ajuda se precisar',
-                  'Conferir o que consegui fazer',
-                ];
-          final progress = active.completedSupportSteps.length;
-          final isPaused = active.supportPostponedUntil != null &&
-              active.supportPostponedUntil!.isAfter(DateTime.now());
-          return SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20, 8, 20, MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
-              child: SizedBox(
-                height: MediaQuery.sizeOf(sheetContext).height * 0.72,
-                child: ListView(
-                  children: [
-                    Text(active.title, style: Theme.of(sheetContext).textTheme.headlineSmall),
-                    const SizedBox(height: 6),
-                    Text('$progress de ${steps.length} etapas. Cada etapa é um avanço; pedir ajuda ou adiar não tira pontos.'),
-                    if (isPaused) ...[
-                      const SizedBox(height: 8),
-                      const Text('Você combinou uma pausa de 10 minutos. Pode retomar antes, se quiser.'),
-                    ],
-                    const SizedBox(height: 12),
-                    if (active.supportStartedAt == null)
-                      FilledButton.icon(
-                        onPressed: busy ? null : () => action('start'),
-                        icon: const Icon(Icons.play_arrow_rounded),
-                        label: const Text('Começar missão'),
-                      ),
-                    if (active.supportStartedAt != null && isPaused)
-                      FilledButton.tonal(
-                        onPressed: busy ? null : () => action('resume'),
-                        child: const Text('Retomar agora'),
-                      ),
-                    for (var i = 0; i < steps.length; i++)
-                      CheckboxListTile(
-                        controlAffinity: ListTileControlAffinity.leading,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(steps[i]),
-                        value: active.completedSupportSteps.contains(i),
-                        onChanged: busy ? null : (checked) =>
-                            action(checked == true ? 'step' : 'undo-step', index: i),
-                      ),
-                    const SizedBox(height: 10),
-                    if (active.initiative == null) ...[
-                      Text('Como você começou?', style: Theme.of(sheetContext).textTheme.titleMedium),
-                      const SizedBox(height: 6),
-                      Wrap(spacing: 8, runSpacing: 8, children: [
-                        ActionChip(
-                          label: const Text('Sozinho'),
-                          onPressed: busy ? null : () => save('/daily-tasks/${task.id}/initiative', {'initiative': 'selfStarted'}),
-                        ),
-                        ActionChip(
-                          label: const Text('Com o PACUS'),
-                          onPressed: busy ? null : () => save('/daily-tasks/${task.id}/initiative', {'initiative': 'promptedByPacus'}),
-                        ),
-                        ActionChip(
-                          label: const Text('Com um adulto'),
-                          onPressed: busy ? null : () => save('/daily-tasks/${task.id}/initiative', {'initiative': 'promptedByAdult'}),
-                        ),
-                      ]),
-                      const SizedBox(height: 8),
-                      const Text('Registrar como começou ajuda a entender o que funciona. Qualquer resposta está tudo bem e não altera os pontos.'),
-                    ] else
-                      const Text('Seu início já foi registrado.'),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: busy ? null : chooseDifficulty,
-                      icon: const Icon(Icons.sentiment_dissatisfied_outlined),
-                      label: const Text('Não quero fazer agora'),
-                    ),
-                    const SizedBox(height: 6),
-                    FilledButton.tonalIcon(
-                      onPressed: busy ? null : () async {
-                        Navigator.pop(sheetContext);
-                        await _toggleTask(active);
-                      },
-                      icon: const Icon(Icons.check_circle_outline),
-                      label: const Text('Concluí a tarefa inteira'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
+    });
   }
 
   Future<void> _setInitiative(DailyTask task) async {
@@ -1030,13 +487,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (value == null) return;
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/initiative', method: 'PUT', body: {'initiative': value});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks/' + task.id + '/initiative', method: 'PUT', body: {'initiative': value});
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _setSkipReason(DailyTask task) async {
@@ -1059,13 +520,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (value == null) return;
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/skip-reason', method: 'PUT', body: {'reason': value, 'note': null});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks/' + task.id + '/skip-reason', method: 'PUT', body: {'reason': value, 'note': null});
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   // Mesmo planejamento visual da noite, limitado ao periodo escolhido.
@@ -1143,17 +608,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       return task;
     }).toList();
-    try {
-      await widget.api.request(
-        '/daily-routines/today/order',
-        method: 'PUT',
-        body: reordered.map((t) => t.id).toList(),
-      );
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request(
+          '/daily-routines/today/order',
+          method: 'PUT',
+          body: reordered.map((t) => t.id).toList(),
+        );
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _planEvening(DailyRoutine value) async {
@@ -1208,30 +677,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (accepted != true) return;
-    try {
-      await widget.api.request('/daily-routines/today/evening-plan', method: 'PUT', body: {
-        'items': ordered.map((t) => {'taskId': t.id, 'approxLabel': null}).toList(),
-      });
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
-  }
-
-  String _clock(Duration value) {
-    final total = math.max(0, value.inSeconds);
-    final h = total ~/ 3600, m = (total % 3600) ~/ 60, s = total % 60;
-    String two(int n) => n.toString().padLeft(2, '0');
-    return h > 0 ? '${two(h)}:${two(m)}:${two(s)}' : '${two(m)}:${two(s)}';
-  }
-
-  String _formatMinutes(int minutes) {
-    if (minutes >= 60) {
-      final h = minutes ~/ 60, m = minutes % 60;
-      return m == 0 ? '${h}h' : '${h}h ${m}min';
-    }
-    return '${minutes}min';
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-routines/today/evening-plan', method: 'PUT', body: {
+          'items': ordered.map((t) => {'taskId': t.id, 'approxLabel': null}).toList(),
+        });
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   @override
@@ -1261,7 +719,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (routine == null) {
       return Scaffold(body: Center(child: FilledButton(onPressed: _load, child: Text(error ?? 'Tentar novamente'))));
     }
-    final r = routine!;
+    final r = _visibleRoutine!;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -1277,7 +735,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        actions: [IconButton(onPressed: widget.onLogout, tooltip: 'Sair', icon: const Icon(Icons.logout))],
+        actions: [IconButton(onPressed: _pending.isEmpty ? widget.onLogout : null, tooltip: 'Sair', icon: const Icon(Icons.logout))],
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -1292,32 +750,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: () => setState(() => error = null), child: const Text('Fechar'))]),
                     const SizedBox(height: 12),
                   ],
+                  if (_fromCache) ...[
+                    MaterialBanner(
+                      leading: const Icon(Icons.cloud_off_outlined),
+                      content: Text(_refreshing
+                          ? 'Rotina salva no aparelho. Conectando ao servidor…'
+                          : 'Rotina salva no aparelho. Atualize para editar.'),
+                      actions: [TextButton(onPressed: _refreshing ? null : _load,
+                          child: const Text('Atualizar'))],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_pending.isNotEmpty) ...[
+                    const LinearProgressIndicator(),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text('Salvando alterações…'),
+                    ),
+                  ],
                   _progressCard(r),
                   if (r.tomorrowPlanConfirmedAt != null) ...[
                     const SizedBox(height: 12),
                     _plannedYesterdayCard(),
                   ],
-                  const SizedBox(height: 16),
-                  if (r.gameTimerEnabled) _timerCard(r),
                   const SizedBox(height: 20),
-                  _tasksCard(r),
+                  IgnorePointer(ignoring: _fromCache, child: _tasksCard(r)),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: () => _planDayPeriod(r, 'morning'),
+                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'morning'),
                         icon: const Icon(Icons.wb_sunny_outlined),
                         label: const Text('Planejar minha manhã'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _planDayPeriod(r, 'afternoon'),
+                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'afternoon'),
                         icon: const Icon(Icons.light_mode_outlined),
                         label: const Text('Planejar minha tarde'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _planEvening(r),
+                        onPressed: _fromCache ? null : () => _planEvening(r),
                         icon: const Icon(Icons.nightlight_outlined),
                         label: const Text('Planejar minha noite'),
                       ),
@@ -1386,185 +860,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _timerCard(DailyRoutine r) {
-    final active = sessionMinutes != null && (sessionEndsAt != null || sessionPaused);
-    final available = r.availableGameMinutes;
-    if (active) {
-      final totalSeconds = math.max(1, sessionMinutes! * 60);
-      final progress = (1 - remaining.inSeconds / totalSeconds).clamp(0.0, 1.0);
-      final usedSeconds = math.max(0, totalSeconds - remaining.inSeconds);
-      final usedLabel = _clock(Duration(seconds: usedSeconds));
-      final endLabel = sessionEndsAt == null
-          ? null
-          : TimeOfDay.fromDateTime(sessionEndsAt!.toLocal()).format(context);
-      return Card(
-        color: Theme.of(context).colorScheme.primaryContainer,
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(children: [
-            const Text('TEMPO DESTA SESSÃO', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1)),
-            const SizedBox(height: 12),
-            FittedBox(child: Text(_clock(remaining), style: const TextStyle(fontSize: 66, fontWeight: FontWeight.w900))),
-            const SizedBox(height: 14),
-            LinearProgressIndicator(value: progress, minHeight: 12, borderRadius: BorderRadius.circular(99)),
-            const SizedBox(height: 12),
-            Text(
-              sessionPaused
-                  ? 'Sessão pausada • o tempo não está correndo'
-                  : 'Você escolheu ${_formatMinutes(sessionMinutes!)} • depois restam ${_formatMinutes(sessionPersistedOnServer ? available : math.max(0, available - sessionMinutes!))}',
-              style: TextStyle(fontWeight: sessionPaused ? FontWeight.w800 : FontWeight.w500),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              sessionPaused
-                  ? 'Tempo utilizado: $usedLabel'
-                  : 'Tempo utilizado: $usedLabel • término previsto: $endLabel',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              alignment: WrapAlignment.center,
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                FilledButton.icon(
-                  onPressed: completing ? null : (sessionPaused ? _resumeSession : _pauseSession),
-                  icon: Icon(sessionPaused ? Icons.play_arrow_rounded : Icons.pause_rounded),
-                  label: Text(sessionPaused ? 'Retomar temporizador' : 'Pausar temporizador'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: completing ? null : _cancelSession,
-                  icon: const Icon(Icons.close_rounded),
-                  label: const Text('Voltar ao tempo disponível'),
-                ),
-              ],
-            ),
-          ]),
-        ),
-      );
-    }
-
-    final presets = [15, 30, 45, 60].where((m) => m <= available).toList();
-    return Card(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('TEMPO DISPONÍVEL HOJE', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1)),
-          const SizedBox(height: 8),
-          FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown,
-            child: Text(_formatMinutes(available), style: const TextStyle(fontSize: 58, fontWeight: FontWeight.w900))),
-          const SizedBox(height: 18),
-          Text(available > 0 ? 'Quanto tempo você quer usar agora?' : 'Seu tempo de tela de hoje acabou. 🦆',
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          if (available > 0) ...[
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final minutes in presets)
-                  FilledButton.tonal(
-                    onPressed: () => _startSession(minutes),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-                      child: Text(_formatMinutes(minutes)),
-                    ),
-                  ),
-                OutlinedButton.icon(
-                  onPressed: () => _startCustomSession(available),
-                  icon: const Icon(Icons.timer_outlined),
-                  label: const Text('Escolher minutos'),
-                ),
-              ],
-            ),
-          ],
-          if (widget.session.isAdult) ...[
-            const Divider(height: 34),
-            const Text('Adulto · adicionar tempo', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final minutes in const [1, 2, 5, 10, 15, 30, 60])
-                OutlinedButton(
-                  onPressed: _adjustingTime ? null : () => _adjust(minutes),
-                  child: Text(minutes == 60 ? '+1 hora' : '+$minutes min'),
-                ),
-              OutlinedButton(
-                onPressed: _adjustingTime ? null : _addCustomTime,
-                child: const Text('Outro valor'),
-              ),
-            ]),
-          ],
-        ]),
-      ),
-    );
-  }
-
-  Widget _nextTaskCard(List<DailyTask> tasks) {
-    final pending = tasks.where((task) => !task.isDone).toList();
-    final next = pending.isEmpty ? null : pending.first;
-    final theme = Theme.of(context);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Próxima tarefa', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 6),
-            Text(
-              next == null
-                  ? 'Você concluiu as tarefas planejadas para hoje. Pode fazer uma pausa ou revisar sua rotina.'
-                  : 'Vamos cuidar de uma coisa por vez. Você pode pedir ajuda ou dividir em etapas.',
-              style: theme.textTheme.bodyMedium,
-            ),
-            if (next != null) ...[
-              const SizedBox(height: 16),
-              Text(next.title, style: theme.textTheme.headlineSmall),
-              if ((next.description ?? '').trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(next.description!.trim()),
-              ],
-              if (next.options.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('Escolha como começar:'),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: next.options.map((option) => ChoiceChip(
-                    label: Text(option),
-                    selected: next.selectedOption == option,
-                    onSelected: (_) => _selectOption(next, option),
-                  )).toList(),
-                ),
-              ],
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () => _toggleTask(next),
-                icon: const Icon(Icons.check_circle_outline),
-                label: const Text('Concluí esta tarefa'),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () => _openStudyMission(next),
-                icon: const Icon(Icons.route_outlined),
-                label: const Text('Dividir em etapas, pedir ajuda ou adiar'),
-              ),
-            ],
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: () => setState(() => _showFullRoutine = true),
-              icon: const Icon(Icons.list_alt_rounded),
-              label: const Text('Ver todas as tarefas'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _tasksCard(DailyRoutine r) {
     final tasks = r.tasks.where((t) => !t.isDeleted).toList()
       ..sort((a, b) => a.order.compareTo(b.order));
@@ -1573,10 +868,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final afternoon = tasks.where((t) => t.period.toLowerCase() == 'afternoon').toList();
     final evening = tasks.where((t) => t.period.toLowerCase() == 'evening').toList();
     final theme = Theme.of(context);
-
-    if (!widget.session.isAdult && !_showFullRoutine) {
-      return _nextTaskCard(tasks);
-    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1589,12 +880,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 style: theme.textTheme.headlineMedium,
               ),
             ),
-            if (!widget.session.isAdult)
-              IconButton(
-                onPressed: () => setState(() => _showFullRoutine = false),
-                icon: const Icon(Icons.filter_1_rounded),
-                tooltip: 'Ver só a próxima tarefa',
-              ),
             IconButton(
               onPressed: _createDailyTask,
               icon: const Icon(Icons.add_task_rounded),
@@ -1736,18 +1021,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
             ],
           ),
-          if (!task.isDone && (task.hasStudySupport || !widget.session.isAdult)) ...[
-            const SizedBox(height: 9),
-            OutlinedButton.icon(
-              onPressed: () => _openStudyMission(task),
-              icon: const Icon(Icons.auto_stories_outlined),
-              label: Text(
-                task.hasStudySupport
-                    ? 'Etapas e ajuda · ${task.completedSupportSteps.length}/${task.supportSteps.length}'
-                    : 'Dividir em etapas e pedir ajuda',
-              ),
-            ),
-          ],
           if (description.isNotEmpty) ...[
             const SizedBox(height: 9),
             Text(

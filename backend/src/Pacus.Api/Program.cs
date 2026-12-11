@@ -300,7 +300,8 @@ builder.Services.AddCors(options =>
     options.AddDefaultPolicy(policy =>
         policy.WithOrigins(origins)
             .AllowAnyHeader()
-            .AllowAnyMethod());
+            .AllowAnyMethod()
+            .SetPreflightMaxAge(TimeSpan.FromMinutes(10)));
 });
 
 var app = builder.Build();
@@ -310,11 +311,14 @@ var app = builder.Build();
 // ainda incompletos, portanto reinicios subsequentes nao reescrevem o historico.
 using (var migrationScope = app.Services.CreateScope())
 {
+    var startupTimer = System.Diagnostics.Stopwatch.StartNew();
     var points = migrationScope.ServiceProvider.GetRequiredService<IPointTransactionRepository>();
     var migrated = await points.BackfillSourceReferencesAsync();
     if (migrated > 0)
         app.Logger.LogInformation("Backfilled source references for {Count} point transactions.", migrated);
 
+    app.Logger.LogInformation("Startup ledger backfill: {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
+    startupTimer.Restart();
     var mongo = migrationScope.ServiceProvider.GetRequiredService<MongoDbContext>();
     var waterIndexKeys = MongoDB.Driver.Builders<Pacus.Domain.Entities.WaterIntake>.IndexKeys.Combine(
         MongoDB.Driver.Builders<Pacus.Domain.Entities.WaterIntake>.IndexKeys.Ascending(x => x.FamilyId),
@@ -327,6 +331,7 @@ using (var migrationScope = app.Services.CreateScope())
             Name = "water_event_idempotency"
         });
     await mongo.WaterIntakes.Indexes.CreateOneAsync(waterEventIndex);
+    app.Logger.LogInformation("Startup water index verification: {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
 }
 
 if (useDevelopmentBehavior)

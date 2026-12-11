@@ -56,7 +56,20 @@ class PacusSectionCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(height: 5, color: accent),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: 46,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: accent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
             child: Row(
@@ -65,7 +78,7 @@ class PacusSectionCard extends StatelessWidget {
                 DecoratedBox(
                   decoration: BoxDecoration(
                     color: accent.withValues(alpha: .12),
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
                   ),
                   child: SizedBox(
                     width: 42,
@@ -187,12 +200,12 @@ class PacusTaskSurface extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
         color: done
-            ? scheme.surfaceContainerLow.withValues(alpha: .65)
+            ? scheme.primaryContainer.withValues(alpha: .42)
             : scheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(
           color: done
-              ? scheme.primary.withValues(alpha: .26)
+              ? scheme.primary.withValues(alpha: .40)
               : scheme.outlineVariant,
         ),
       ),
@@ -207,7 +220,7 @@ class PacusTaskSurface extends StatelessWidget {
               label: done ? 'Marcar tarefa como pendente' : 'Marcar tarefa como concluída',
               child: InkWell(
                 onTap: onToggle,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(24),
                 child: SizedBox(
                   width: 48,
                   height: 48,

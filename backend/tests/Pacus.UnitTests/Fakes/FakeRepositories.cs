@@ -783,7 +783,11 @@ public class FakeUserRepository : IUserRepository
     public Task UpdateAsync(User user)
     {
         var index = Users.FindIndex(u => u.Id == user.Id);
-        if (index >= 0) Users[index] = user;
+        if (index >= 0)
+        {
+            user.SessionVersion = Guid.NewGuid().ToString("N");
+            Users[index] = user;
+        }
         return Task.CompletedTask;
     }
 

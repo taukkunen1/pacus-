@@ -208,6 +208,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos (1–10; sem desconto)')),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: period,
                   decoration: const InputDecoration(labelText: 'Período'),
                   items: const [
@@ -219,6 +221,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: recurrence,
                   decoration: const InputDecoration(labelText: 'Recorrência'),
                   items: const [

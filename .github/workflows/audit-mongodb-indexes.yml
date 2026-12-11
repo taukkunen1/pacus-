@@ -1,0 +1,32 @@
+name: MongoDB Index Inventory (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "database/mongodb/audit/**"
+      - ".github/workflows/audit-mongodb-indexes.yml"
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect existing indexes and query plans
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MONGODB_URI:-}" ]; then
+            echo "::warning::MongoDB URI unavailable; production inventory not performed."
+            echo "Production inventory not performed (secret unavailable)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npm install -g mongosh
+          mongosh "$MONGODB_URI" --quiet database/mongodb/audit/index-inventory.js | tee /tmp/pacus-index-inventory.txt
+          echo '### Read-only index inventory' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/pacus-index-inventory.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

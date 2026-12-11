@@ -35,7 +35,7 @@ public class StoreController : ControllerBase
     {
         var items = await _storeRepository.GetActiveItemsAsync(_currentUser.FamilyId);
 
-        return Ok(items.Select(ToStoreItemResponse));
+        return Ok(items.Where(i => !StoreService.IsScreenReward(i.Category, i.ScreenTimeMinutes)).Select(ToStoreItemResponse));
     }
 
     // Painel de gerenciamento do adulto -- inclui itens desativados, para poder reativar.
@@ -45,7 +45,7 @@ public class StoreController : ControllerBase
     {
         var items = await _storeRepository.GetAllItemsByFamilyAsync(_currentUser.FamilyId);
 
-        return Ok(items.Select(ToStoreItemResponse));
+        return Ok(items.Where(i => !StoreService.IsScreenReward(i.Category, i.ScreenTimeMinutes)).Select(ToStoreItemResponse));
     }
 
     // Sem try/catch aqui de proposito (nem nas actions abaixo, exceto onde

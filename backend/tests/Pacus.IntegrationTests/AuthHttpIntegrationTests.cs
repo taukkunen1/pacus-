@@ -292,7 +292,7 @@ public class AuthHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
             new { email = family.AdultEmail, password = family.AdultPassword });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             (await adult.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString());
-        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(
             $"/api/v1/family/children/{family.ChildUserId}/pin", new { newPin = "4321" })).StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);

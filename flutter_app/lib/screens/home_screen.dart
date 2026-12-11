@@ -460,7 +460,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _createDailyTask() async {
     final title = TextEditingController();
     final description = TextEditingController();
-    final points = TextEditingController(text: '1');
+    final points = TextEditingController(text: '0');
     String repetition = 'today';
     String period = 'morning';
     final payload = await showDialog<Map<String, dynamic>>(
@@ -489,7 +489,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 onChanged: (v) => setDialog(() => repetition = v ?? 'today'),
               ),
               const SizedBox(height: 10),
-              TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos (1–10; sem desconto)')),
+              TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos opcionais (0–10)')),
               const SizedBox(height: 10),
               DropdownButtonFormField<String>(
                 borderRadius: BorderRadius.circular(22),
@@ -510,9 +510,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
             FilledButton(onPressed: () {
               final value = int.tryParse(points.text);
-              if (value == null || value < 1 || value > 10) {
+              if (value == null || value < 0 || value > 10) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Use de 1 a 10 pontos. Tarefas não descontam pontos.')),
+                  const SnackBar(content: Text('Use de 0 a 10 pontos. A tarefa pode ser feita sem recompensa.')),
                 );
                 return;
               }
@@ -591,7 +591,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _editDailyTask(DailyTask task) async {
     final title = TextEditingController(text: task.title);
     final description = TextEditingController(text: task.description ?? '');
-    final points = TextEditingController(text: task.points > 0 ? task.points.toString() : '1');
+    final points = TextEditingController(text: math.max(0, task.points).toString());
     String period = task.period;
     final payload = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -605,7 +605,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               const SizedBox(height: 8),
               TextField(controller: description, decoration: const InputDecoration(labelText: 'Descrição')),
               const SizedBox(height: 8),
-              TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos (1–10; sem desconto)')),
+              TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos opcionais (0–10)')),
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 borderRadius: BorderRadius.circular(22),
@@ -627,9 +627,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             FilledButton(
               onPressed: () {
                 final value = int.tryParse(points.text);
-                if (value == null || value < 1 || value > 10) {
+                if (value == null || value < 0 || value > 10) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Use de 1 a 10 pontos. Tarefas não descontam pontos.')),
+                    const SnackBar(content: Text('Use de 0 a 10 pontos. A tarefa pode ser feita sem recompensa.')),
                   );
                   return;
                 }

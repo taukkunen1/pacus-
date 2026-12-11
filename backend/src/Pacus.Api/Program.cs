@@ -311,14 +311,11 @@ var app = builder.Build();
 // ainda incompletos, portanto reinicios subsequentes nao reescrevem o historico.
 using (var migrationScope = app.Services.CreateScope())
 {
+    // The ledger repair and water index touch different collections. Run
+    // both concurrently but keep the startup gate: neither invariant is optional.
     var startupTimer = System.Diagnostics.Stopwatch.StartNew();
     var points = migrationScope.ServiceProvider.GetRequiredService<IPointTransactionRepository>();
-    var migrated = await points.BackfillSourceReferencesAsync();
-    if (migrated > 0)
-        app.Logger.LogInformation("Backfilled source references for {Count} point transactions.", migrated);
-
-    app.Logger.LogInformation("Startup ledger backfill: {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
-    startupTimer.Restart();
+    var ledgerTask = points.BackfillSourceReferencesAsync();
     var mongo = migrationScope.ServiceProvider.GetRequiredService<MongoDbContext>();
     var waterIndexKeys = MongoDB.Driver.Builders<Pacus.Domain.Entities.WaterIntake>.IndexKeys.Combine(
         MongoDB.Driver.Builders<Pacus.Domain.Entities.WaterIntake>.IndexKeys.Ascending(x => x.FamilyId),
@@ -330,8 +327,12 @@ using (var migrationScope = app.Services.CreateScope())
             Unique = true,
             Name = "water_event_idempotency"
         });
-    await mongo.WaterIntakes.Indexes.CreateOneAsync(waterEventIndex);
-    app.Logger.LogInformation("Startup water index verification: {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
+    var waterIndexTask = mongo.WaterIntakes.Indexes.CreateOneAsync(waterEventIndex);
+    await Task.WhenAll(ledgerTask, waterIndexTask);
+    var migrated = await ledgerTask;
+    if (migrated > 0)
+        app.Logger.LogInformation("Backfilled source references for {Count} point transactions.", migrated);
+    app.Logger.LogInformation("Startup ledger and water index: {ElapsedMs} ms", startupTimer.ElapsedMilliseconds);
 }
 
 if (useDevelopmentBehavior)

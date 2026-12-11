@@ -18,7 +18,7 @@ void main() {
       'pacus.auth.token': 'jwt-teste',
       'pacus.auth.role': 'Adult',
       'pacus.auth.userId': 'u1',
-      'pacus.auth.name': 'Pedro',
+      'pacus.auth.name': 'Responsável Exemplo',
     });
 
     late http.Request captured;
@@ -80,7 +80,7 @@ void main() {
       'pacus.auth.token': 'token-expirado',
       'pacus.auth.role': 'Child',
       'pacus.auth.userId': 'u2',
-      'pacus.auth.name': 'Hector',
+      'pacus.auth.name': 'Membro Exemplo',
     });
 
     final api = PacusApi(

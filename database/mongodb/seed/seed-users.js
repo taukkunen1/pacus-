@@ -15,8 +15,8 @@ db.users.insertMany([
   {
     _id: adultId,
     role: "adult",
-    name: "Pedro",
-    email: "pedro@example.com",
+    name: "Responsável Exemplo",
+    email: "responsavel@example.com",
     passwordHash: "SUBSTITUIR_PELO_HASH_REAL",
     pinHash: null,
     timezone: "America/Sao_Paulo",
@@ -27,7 +27,7 @@ db.users.insertMany([
   {
     _id: childId,
     role: "child",
-    name: "Hector",
+    name: "Membro Exemplo",
     email: null,
     passwordHash: null,
     pinHash: "SUBSTITUIR_PELO_HASH_REAL",

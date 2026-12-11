@@ -114,6 +114,22 @@ public class WaterHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task ConcurrentWaterEvents_GrantConfiguredRewardOnlyOnce()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await LoginAdultAsync(client, family);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync("/api/v1/settings/water",
+            new { profileId = family.AdultUserId, goalMl = 500, rewardPoints = 3 })).StatusCode);
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            client.PostAsJsonAsync("/api/v1/water", new { amountMl = 500, eventId = Guid.NewGuid().ToString("N") })));
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        var balance = await client.GetFromJsonAsync<JsonElement>("/api/v1/points");
+        Assert.Equal(3, balance.GetProperty("balance").GetInt32());
+    }
+
     private static async Task LoginAdultAsync(HttpClient client, TestFamily family)
     {
         var response = await client.PostAsJsonAsync(

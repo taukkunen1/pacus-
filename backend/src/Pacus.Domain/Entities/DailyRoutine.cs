@@ -23,8 +23,7 @@ public class DailyRoutine
     public DateTime? ClosedAt { get; set; }
     public DateTime CreatedAt { get; set; }
 
-    // Trava das tarefas da manha: marcado uma vez, no dia, quando todas as
-    // tarefas do periodo "morning" ficam concluidas (ver DailyRoutineService).
+    // Disponibilidade diária do cronômetro independente, sem condição de desempenho.
     public DateTime? GameTimerUnlockedAt { get; set; }
 
     // Ajuste manual de tempo (+1h/-1h etc), so o adulto pode mexer — soma

@@ -3,7 +3,7 @@
   "short_name": "PACUS",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#F5F1E7",
-  "theme_color": "#102820",
+  "background_color": "#F1F7F3",
+  "theme_color": "#126C62",
   "description": "Rotina, autonomia e tempo de tela."
 }

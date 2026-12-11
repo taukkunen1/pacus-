@@ -19,7 +19,6 @@ public class StoreService : IStoreService
         IStoreRepository storeRepository,
         IPointsService pointsService,
         IAuditLogRepository auditLogRepository,
-        IDailyRoutineService dailyRoutineService,
         IFamilyTimezoneService familyTimezoneService)
     {
         _storeRepository = storeRepository;
@@ -28,13 +27,22 @@ public class StoreService : IStoreService
         _familyTimezoneService = familyTimezoneService;
     }
 
-    public static bool IsScreenReward(string? category, int? minutes) =>
-        minutes.HasValue || string.Equals(category?.Trim(), "screen_time", StringComparison.OrdinalIgnoreCase);
+    public static bool IsAvailableCategory(string? category) =>
+        category is "toy" or "activity" or "other";
 
-    private static void EnsureNoScreenReward(string? category, int? minutes)
+    public static bool IsRetired(StoreItem item) =>
+        item.LegacyScreenTimeMinutes.HasValue || !IsAvailableCategory(item.Category);
+
+    private static void EnsureAvailable(StoreItem item)
     {
-        if (IsScreenReward(category, minutes))
-            throw new ValidationException("Tempo de tela é um combinado familiar, não uma recompensa em pontos.");
+        if (IsRetired(item))
+            throw new ValidationException("Este item foi retirado da loja. O histórico é preservado.");
+    }
+
+    private static void EnsureAvailableCategory(string category)
+    {
+        if (!IsAvailableCategory(category))
+            throw new ValidationException("Categoria indisponível. Escolha brinquedo, atividade ou outro.");
     }
 
     public async Task<StoreItem> CreateItemAsync(ObjectId familyId, ObjectId createdBy, CreateStoreItemRequest request)
@@ -42,7 +50,7 @@ public class StoreService : IStoreService
         if (request.DailyLimit is not null && request.DailyLimit <= 0)
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
-        EnsureNoScreenReward(request.Category, request.ScreenTimeMinutes);
+        EnsureAvailableCategory(request.Category);
 
         var item = new StoreItem
         {
@@ -56,7 +64,6 @@ public class StoreService : IStoreService
             Active = true,
             Stock = request.Stock,
             DailyLimit = request.DailyLimit,
-            ScreenTimeMinutes = request.ScreenTimeMinutes,
             CreatedBy = createdBy,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
@@ -71,12 +78,12 @@ public class StoreService : IStoreService
     {
         var item = await GetOwnedItemAsync(familyId, itemId);
         // Preserve the old category for pending historical redemptions.
-        EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
+        EnsureAvailable(item);
 
         if (request.DailyLimit is not null && request.DailyLimit <= 0)
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
-        EnsureNoScreenReward(request.Category, request.ScreenTimeMinutes);
+        EnsureAvailableCategory(request.Category);
 
         item.Title = request.Title;
         item.Description = request.Description;
@@ -85,7 +92,6 @@ public class StoreService : IStoreService
         item.Icon = request.Icon;
         item.Stock = request.Stock;
         item.DailyLimit = request.DailyLimit;
-        item.ScreenTimeMinutes = request.ScreenTimeMinutes;
         item.UpdatedAt = DateTime.UtcNow;
 
         await _storeRepository.UpdateItemAsync(item);
@@ -97,7 +103,7 @@ public class StoreService : IStoreService
     public async Task<StoreItem> SetItemActiveAsync(ObjectId familyId, string itemId, bool active)
     {
         var item = await GetOwnedItemAsync(familyId, itemId);
-        if (active) EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
+        if (active) EnsureAvailable(item);
         item.Active = active;
         item.UpdatedAt = DateTime.UtcNow;
         await _storeRepository.UpdateItemAsync(item);
@@ -122,7 +128,7 @@ public class StoreService : IStoreService
         if (item is null || item.FamilyId != familyId || !item.Active)
             throw new NotFoundException("Item da loja nao encontrado ou indisponivel.");
 
-        EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
+        EnsureAvailable(item);
 
         if (item.Stock is not null && item.Stock <= 0)
             throw new ValidationException("Item sem estoque disponivel.");
@@ -137,7 +143,6 @@ public class StoreService : IStoreService
             StoreItemId = item.Id,
             ItemTitle = item.Title,
             Cost = item.Cost,
-            ScreenTimeMinutes = item.ScreenTimeMinutes,
             Status = RedemptionStatus.Pending,
             RequestedBy = childId,
             RequestedAt = DateTime.UtcNow,
@@ -177,7 +182,9 @@ public class StoreService : IStoreService
         var item = await _storeRepository.GetItemByIdAsync(redemption.StoreItemId);
         if (item is null || item.FamilyId != familyId)
             throw new ValidationException("Item antigo indisponível. Encerre o pedido sem descontar pontos.");
-        EnsureNoScreenReward(item.Category, redemption.ScreenTimeMinutes ?? item.ScreenTimeMinutes);
+        EnsureAvailable(item);
+        if (redemption.LegacyScreenTimeMinutes.HasValue)
+            throw new ValidationException("Pedido antigo indisponível. Encerre sem desconto de pontos.");
         var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
 
         // Debita o saldo — gera a transacao ANTES de marcar aprovado, para que uma falha aqui

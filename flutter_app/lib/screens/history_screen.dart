@@ -14,19 +14,47 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String? error;
   int page = 1;
   int totalPages = 1;
+  bool _fetching = false;
 
   @override void initState() { super.initState(); _load(reset: true); }
 
   Future<void> _load({bool reset = false}) async {
-    if (reset) { page = 1; days.clear(); }
+    if (!mounted || _fetching) return;
+    _fetching = true;
+    if (reset) page = 1;
+    final requestedPage = page;
+    final path = '/history?page=$requestedPage&pageSize=20';
     setState(() => loading = true);
     try {
-      final data = await widget.api.getMap('/history?page=' + page.toString() + '&pageSize=20');
-      days.addAll((data['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
-      totalPages = (data['totalPages'] as num?)?.toInt() ?? 1;
-      if (mounted) setState(() { loading = false; error = null; });
+      if (reset && days.isEmpty) {
+        final cached = await widget.api.readSnapshot(path);
+        if (!mounted) return;
+        if (cached is Map && cached['items'] is List) {
+          setState(() {
+            days.addAll((cached['items'] as List).whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e)));
+            totalPages = (cached['totalPages'] as num?)?.toInt() ?? 1;
+          });
+        }
+      }
+      final data = await widget.api.getMap(path);
+      if (!mounted) return;
+      setState(() {
+        if (reset) days.clear();
+        days.addAll((data['items'] as List? ?? []).whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e)));
+        totalPages = (data['totalPages'] as num?)?.toInt() ?? 1;
+        loading = false;
+        error = null;
+      });
     } catch (e) {
-      if (mounted) setState(() { loading = false; error = e.toString(); });
+      if (mounted) setState(() {
+        if (!reset && page > 1) page--;
+        loading = false;
+        error = e.toString();
+      });
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -67,9 +95,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
     body: RefreshIndicator(
       onRefresh: () => _load(reset: true),
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(18),
         children: [
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          if (days.isNotEmpty && loading) const LinearProgressIndicator(),
           if (days.isEmpty && loading) const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
           if (days.isEmpty && !loading) const Center(child: Padding(padding: EdgeInsets.all(40), child: Text('Nenhum dia encerrado ainda.'))),
           for (final day in days) ...[

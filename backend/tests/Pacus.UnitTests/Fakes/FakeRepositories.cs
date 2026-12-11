@@ -593,6 +593,42 @@ public class FakeStoreRepository
 {
     private readonly List<StoreItem> _items = new();
     private readonly List<Redemption> _redemptions = new();
+    public FakePointTransactionRepository? ReviewPoints { get; set; }
+    public FakeAuditLogRepository? ReviewAudit { get; set; }
+
+    public async Task<Redemption> ReviewAsync(ObjectId familyId, ObjectId redemptionId, ObjectId actorId, bool approve, string date)
+    {
+        var redemption = _redemptions.SingleOrDefault(r => r.Id == redemptionId && r.FamilyId == familyId)
+            ?? throw new Pacus.Application.Exceptions.NotFoundException("Resgate nao encontrado.");
+        if (redemption.Status != RedemptionStatus.Pending)
+            throw new Pacus.Application.Exceptions.ConflictException("Este resgate ja foi revisado.");
+        if (approve)
+        {
+            var item = _items.SingleOrDefault(i => i.Id == redemption.StoreItemId && i.FamilyId == familyId);
+            if (item is null || Pacus.Application.Services.StoreService.IsRetired(item) ||
+                redemption.LegacyScreenTimeMinutes.HasValue || !item.Active || item.Stock is <= 0 || redemption.Cost < 0)
+                throw new Pacus.Application.Exceptions.ValidationException("Item indisponível.");
+            var points = ReviewPoints ?? throw new InvalidOperationException("Configure fake points.");
+            var balance = await points.GetBalanceAsync(familyId);
+            if (balance < redemption.Cost)
+                throw new Pacus.Application.Exceptions.ValidationException("Saldo insuficiente.");
+            await new Pacus.Application.Services.PointsService(points).RecordAsync(
+                familyId, null, date, redemptionId.ToString(), redemption.ItemTitle,
+                PointTransactionType.Redemption, -redemption.Cost, actorId, UserRole.Adult);
+            if (item.Stock is int stock)
+            {
+                item.Stock = stock - 1;
+                if (item.Stock == 0) item.Active = false;
+            }
+        }
+        redemption.Status = approve ? RedemptionStatus.Approved : RedemptionStatus.Rejected;
+        redemption.ReviewedAt = DateTime.UtcNow;
+        redemption.ReviewedBy = actorId;
+        if (ReviewAudit is not null)
+            await ReviewAudit.CreateAsync(new AuditLog { FamilyId = familyId, ActorId = actorId,
+                Action = approve ? "redemption.approved" : "redemption.rejected", EntityId = redemption.Id.ToString() });
+        return redemption;
+    }
 
     public Task<List<StoreItem>> GetActiveItemsAsync(
         ObjectId userId) =>

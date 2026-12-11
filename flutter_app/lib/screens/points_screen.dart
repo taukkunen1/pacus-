@@ -33,19 +33,19 @@ class _PointsScreenState extends State<PointsScreen> {
     final payload = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Ajustar saldo de pontos'),
+        title: const Text('Acrescentar pontos'),
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: balanceController,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Novo saldo absoluto'),
+              decoration: const InputDecoration(labelText: 'Novo saldo (igual ou maior)'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: reasonController,
-              decoration: const InputDecoration(labelText: 'Motivo do ajuste'),
+              decoration: const InputDecoration(labelText: 'Motivo do acréscimo'),
             ),
           ]),
         ),
@@ -53,7 +53,7 @@ class _PointsScreenState extends State<PointsScreen> {
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () => Navigator.pop(context, {
-              'balance': int.tryParse(balanceController.text) ?? 0,
+              'balance': int.tryParse(balanceController.text) ?? -1,
               'reason': reasonController.text.trim().isEmpty ? null : reasonController.text.trim(),
             }),
             child: const Text('Salvar'),
@@ -120,7 +120,7 @@ class _PointsScreenState extends State<PointsScreen> {
               child: OutlinedButton.icon(
                 onPressed: loading || balance == null ? null : _adjustBalance,
                 icon: const Icon(Icons.tune),
-                label: const Text('Ajustar saldo'),
+                label: const Text('Acrescentar pontos'),
               ),
             ),
           const SizedBox(height: 18),

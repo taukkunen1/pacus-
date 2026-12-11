@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:pacus_flutter/api.dart';
+import 'package:pacus_flutter/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -17,7 +18,7 @@ void main() {
       'pacus.auth.token': 'jwt-teste',
       'pacus.auth.role': 'Adult',
       'pacus.auth.userId': 'u1',
-      'pacus.auth.name': 'Pedro',
+      'pacus.auth.name': 'Responsável Exemplo',
     });
 
     late http.Request captured;
@@ -79,7 +80,7 @@ void main() {
       'pacus.auth.token': 'token-expirado',
       'pacus.auth.role': 'Child',
       'pacus.auth.userId': 'u2',
-      'pacus.auth.name': 'Hector',
+      'pacus.auth.name': 'Membro Exemplo',
     });
 
     final api = PacusApi(
@@ -286,4 +287,80 @@ void main() {
     await Future.wait([first, second]);
     api.dispose();
   });
+  test('read previews are copied, session isolated and invalidated by writes', () async {
+    SharedPreferences.setMockInitialValues({
+      'pacus.auth.token': 'a', 'pacus.auth.userId': 'u1', 'pacus.auth.role': 'Child',
+    });
+    final api = PacusApi(client: MockClient((request) async {
+      return http.Response(request.url.path.endsWith('/points')
+          ? '{"balance":10}' : '{"name":"Pacus"}', 200);
+    }));
+    await api.getMap('/pacus/me');
+    final snapshot = await api.readSnapshot('/pacus/me') as Map;
+    expect(snapshot['name'], 'Pacus');
+    snapshot['name'] = 'alterado';
+    expect((await api.readSnapshot('/pacus/me') as Map)['name'], 'Pacus');
+    await api.getMap('/points');
+    expect(await api.readSnapshot('/points'), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pacus.auth.token', 'b');
+    expect(await api.readSnapshot('/pacus/me'), isNull);
+    await prefs.setString('pacus.auth.token', 'a');
+    await api.postMap('/example', {});
+    expect(await api.readSnapshot('/pacus/me'), isNull);
+    await api.getMap('/pacus/me');
+    await api.logout();
+    expect(await api.readSnapshot('/pacus/me'), isNull);
+    api.dispose();
+  });
+
+  test('a read started before a write cannot repopulate the preview cache', () async {
+    SharedPreferences.setMockInitialValues({'pacus.auth.token':'a'});
+    final started = Completer<void>();
+    final delayed = Completer<http.Response>();
+    final api = PacusApi(client: MockClient((request) async {
+      if (request.method == 'GET') {
+        started.complete();
+        return delayed.future;
+      }
+      return http.Response('{}', 200);
+    }));
+    final read = api.getMap('/pacus/me');
+    await started.future;
+    await api.putMap('/pacus/me/state', {});
+    delayed.complete(http.Response('{"name":"old"}', 200));
+    await read;
+    expect(await api.readSnapshot('/pacus/me'), isNull);
+    api.dispose();
+  });
+
+  test('offline drafts persist without network and are limited to account and day', () async {
+    SharedPreferences.setMockInitialValues({
+      'pacus.auth.token':'a', 'pacus.auth.userId':'u1', 'pacus.auth.role':'Child',
+    });
+    final api = PacusApi(client: MockClient((_) async {
+      fail('Drafts must not access the server');
+    }));
+    final session = (await api.restoreSession())!;
+    final routine = DailyRoutine.fromJson({
+      'id':'r1', 'date':DateTime.now().toIso8601String().split('T').first,
+      'tasks':[],
+    });
+    final drafts = <Map<String, dynamic>>[
+      {'taskId':'t1','done':true,'baseStatus':'pending','basePoints':5},
+    ];
+    expect(await api.saveTaskDrafts(session, routine, drafts), isTrue);
+    final second = PacusApi();
+    expect(await second.readTaskDrafts(session, routine), drafts);
+    final old = DailyRoutine.fromJson({'id':'r1','date':'2000-01-01','tasks':[]});
+    expect(await second.readTaskDrafts(session, old), isEmpty);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('pacus.today.drafts.v1'), isNot(contains('"token"')));
+    await api.logout();
+    expect(await second.readTaskDrafts(session, routine), isEmpty);
+    expect(prefs.containsKey('pacus.today.drafts.v1'), isFalse);
+    api.dispose();
+    second.dispose();
+  });
+
 }

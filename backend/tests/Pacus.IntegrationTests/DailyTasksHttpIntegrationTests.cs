@@ -62,7 +62,7 @@ public class DailyTasksHttpIntegrationTests : IClassFixture<MongoIntegrationFixt
     [InlineData(-1)]
     public async Task Create_WithInvalidPoints_ShouldReturnBadRequest(int points)
     {
-        // Pontuação de tarefa aceita apenas valores positivos entre 1 e 10.
+        // Pontuação opcional aceita zero a dez, nunca valores negativos.
         using var factory = new PacusApiFactory(_mongo.ConnectionString);
         using var client = factory.CreateClient();
 
@@ -87,7 +87,7 @@ public class DailyTasksHttpIntegrationTests : IClassFixture<MongoIntegrationFixt
             await response.Content.ReadFromJsonAsync<JsonElement>();
 
         Assert.Contains(
-            "Cada tarefa deve valer entre 1 e 10 Pacus Points",
+            "Cada tarefa pode valer de 0 a 10 Pacus Points",
             body.GetProperty("error").GetString());
     }
 

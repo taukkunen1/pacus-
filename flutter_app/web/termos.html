@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Termos de Uso — Pacus</title>
 <style>
-  .legal-doc { max-width: 720px; margin: 0 auto; padding: 24px 20px 72px; line-height: 1.65; }
+  :root { color-scheme: light dark; }
+  @font-face { font-family: Nunito; src: url('./assets/assets/fonts/Nunito-Variable.ttf') format('truetype'); font-weight: 200 1000; font-display: swap; }
+  body { margin: 0; background: #F1F7F3; color: #203B3A; font-family: Nunito, system-ui, sans-serif; }
+  .legal-doc { background: #F9FCFA; border-radius: 26px; max-width: 720px; margin: 0 auto; padding: 24px 20px 72px; line-height: 1.65; }
   .legal-doc h1 { margin-top: 0; font-size: 1.6rem; }
   .legal-doc h2 { margin-top: 2em; font-size: 1.15rem; }
   .legal-doc p { margin: 0.9em 0; }
@@ -14,6 +17,12 @@
   .legal-doc blockquote { margin: 1.2em 0; padding: 0.7em 1em; border-left: 3px solid currentColor; opacity: 0.75; font-size: 0.92em; }
   .legal-doc a { color: inherit; text-decoration: underline; }
   .legal-back { display: inline-block; margin-bottom: 20px; text-decoration: none; opacity: 0.8; }
+  .legal-back { padding: 12px 16px; border-radius: 24px; background: #DBF5E9; color: #164A41; opacity: 1; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #101F25; color: #E8F4F1; }
+    .legal-doc { background: #1B3338; }
+    .legal-back { background: #224F49; color: #D5FAF0; }
+  }
 </style>
 </head>
 <body>
@@ -29,16 +38,16 @@
 <p>Ao criar uma conta ou usar o PACUS, você (o adulto responsável pela família) concorda com estes Termos de Uso e com a nossa <a href="./privacidade.html">Política de Privacidade</a>. Se você não concorda, não crie uma conta nem use o aplicativo.</p>
 <p>Estes termos são aceitos pelo <strong>adulto responsável</strong>, em nome próprio e do(s) membro(s) cujo perfil ele cria dentro da conta da família.</p>
 <h2>2. O que é o PACUS</h2>
-<p>O PACUS é um aplicativo de acompanhamento de rotina para famílias, construído em torno de reforço positivo e autonomia progressiva da criança — não de punição. Cada dia começa às 00:00 no fuso horário configurado. As principais funcionalidades:</p>
+<p>O PACUS é um aplicativo de acompanhamento de rotina para famílias, construído em torno de reforço positivo e autonomia progressiva dos membros da família — não de punição. Cada dia começa às 00:00 no fuso horário configurado. As principais funcionalidades:</p>
 <ul>
-<li><strong>Tarefas</strong>: o adulto configura tarefas permanentes (`mandatory`, `expected`, `challenge`), cada uma valendo de 1 a 10 Pacus Points. Não há penalização: uma tarefa não concluída simplesmente não rende pontos, sem desconto de saldo. Tarefas do dia atual podem ser ajustadas pelo membro, conforme as permissões definidas pelo adulto.</li>
-<li><strong>Pacus Points</strong>: mecanismo de gamificação por reforço positivo — pontos ganhos ao concluir tarefas (o valor de referência de 1 Pacus Point é configurável pelo adulto responsável, como parâmetro interno da família — o PACUS não processa nenhum pagamento real). O adulto também pode ajustar manualmente o saldo, quando necessário.</li>
+<li><strong>Tarefas</strong>: o adulto configura tarefas permanentes (`mandatory`, `expected`, `challenge`), cada uma valendo de 0 a 10 Pacus Points. Não há penalização: uma tarefa não concluída simplesmente não rende pontos, sem desconto de saldo. Tarefas do dia atual podem ser ajustadas pelo membro, conforme as permissões definidas pelo adulto.</li>
+<li><strong>Pacus Points</strong>: mecanismo de gamificação por reforço positivo — pontos ganhos ao concluir tarefas (o valor de referência de 1 Pacus Point é configurável pelo adulto responsável, como parâmetro interno da família — o PACUS não processa nenhum pagamento real). O responsável pode acrescentar pontos ao saldo, mas não retirá-los como punição. Estornos de registros incorretos e resgates voluntários são operações contábeis.</li>
 <li><strong>Histórico</strong>: o histórico de dias encerrados é preservado e pode ser consultado.</li>
 <li><strong>PACUS (o bichinho)</strong>: cresce uma vez por dia encerrado, independentemente da conclusão das tarefas — o crescimento nunca é revertido ou descontado como forma de punição.</li>
-<li><strong>Loja de recompensas</strong>: o adulto cadastra itens resgatáveis com Pacus Points, incluindo minutos de tempo de tela; o membro solicita o resgate, e o adulto aprova ou rejeita, respeitando limite diário e estoque configurados pelo adulto.</li>
-<li><strong>Tempo de tela</strong>: minutos resgatados na loja formam um saldo consumido em sessões cronometradas (com pausa/retomada e alarme sonoro de término); o adulto pode ajustar esse saldo manualmente.</li>
+<li><strong>Loja de recompensas</strong>: o adulto cadastra itens resgatáveis com Pacus Points; o membro solicita o resgate, e o adulto aprova ou rejeita, respeitando limite diário e estoque configurados pelo adulto.</li>
 <li><strong>Chat familiar</strong>: membros autenticados da mesma família podem trocar mensagens privadas dentro do PACUS.</li>
 </ul>
+<p>O PACUS é uma ferramenta de organização familiar, não um tratamento de saúde ou substituto de acompanhamento profissional. Pontos e recompensas são opcionais; alimentação, descanso, afeto, apoio e outras necessidades básicas não devem depender do saldo ou do cumprimento de tarefas.</p>
 <h2>3. Contas e responsabilidade do adulto</h2>
 <ul>
 <li>A conta da família é criada e administrada por um adulto, que é responsável por: manter a senha em sigilo, configurar corretamente os perfis dos membros, e supervisionar o uso do app pelo membro.</li>

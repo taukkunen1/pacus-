@@ -309,6 +309,22 @@ public sealed class PointsHttpIntegrationTests
     // ajustar o saldo manualmente, acao restrita ao adulto via
     // [RequireRole(UserRole.Adult)].
     [Fact]
+    public async Task AdjustBalance_CannotRemoveEarnedPoints()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await InsertTransactionAsync(factory, family.FamilyId, 50, "Tarefa concluída");
+        await LoginAdultAsync(client, family);
+        var response = await client.PostAsJsonAsync("/api/v1/points/adjust",
+            new { balance = 10, reason = "Retirar pontos" });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var balanceResponse = await client.GetAsync("/api/v1/points");
+        var body = await balanceResponse.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(50, body.GetProperty("balance").GetInt32());
+    }
+
+    [Fact]
     public async Task AdjustBalance_ShouldBeForbiddenForChild()
     {
         using var factory = new PacusApiFactory(_mongo.ConnectionString);

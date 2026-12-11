@@ -27,13 +27,13 @@ public class ChatHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
 
         var sendAdult = await adultClient.PostAsJsonAsync(
             "/api/v1/chat/messages",
-            new { text = "Oi Hector" });
+            new { text = "Oi Membro Exemplo" });
 
         Assert.Equal(HttpStatusCode.OK, sendAdult.StatusCode);
 
         var adultMessage = await sendAdult.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(family.AdultUserId, adultMessage.GetProperty("senderId").GetString());
-        Assert.Equal("Oi Hector", adultMessage.GetProperty("text").GetString());
+        Assert.Equal("Oi Membro Exemplo", adultMessage.GetProperty("text").GetString());
 
         await LoginChildAsync(childClient, family);
 
@@ -45,7 +45,7 @@ public class ChatHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
             .ToList();
 
         Assert.Single(childMessages);
-        Assert.Equal("Oi Hector", childMessages[0].GetProperty("text").GetString());
+        Assert.Equal("Oi Membro Exemplo", childMessages[0].GetProperty("text").GetString());
 
         var sendChild = await childClient.PostAsJsonAsync(
             "/api/v1/chat/messages",

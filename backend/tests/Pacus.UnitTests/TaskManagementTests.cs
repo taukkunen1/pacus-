@@ -106,7 +106,7 @@ public class TaskManagementTests
         // valor entre -10 e 10, exceto zero — 4 pontos e valido. Teste
         // atualizado para refletir a regra vigente em vez de travar o CI com
         // uma expectativa desatualizada. A cobertura de valores realmente
-        // invalidos continua em CriarTarefa_ComZeroPontos_LancaExcecao e nos
+        // invalidos continua em CriarTarefa_ComZeroPontos_PermiteAutonomiaSemRecompensa e nos
         // testes de fora do range em TaskTemplateService/TasksController.
         var (dailyRoutine, _) = BuildSystem();
         var userId = ObjectId.GenerateNewId();
@@ -136,8 +136,9 @@ public class TaskManagementTests
         var userId = ObjectId.GenerateNewId();
         await dailyRoutine.CreateRoutineForDateAsync(userId, "2026-08-24", "America/Sao_Paulo");
 
-        await Assert.ThrowsAsync<ValidationException>(() => dailyRoutine.CreateAdHocTaskAsync(
-            userId, new CreateTaskRequest("Tarefa", null, "challenge", "evening", 0), userId, "child"));
+        var created = await dailyRoutine.CreateAdHocTaskAsync(
+            userId, new CreateTaskRequest("Tarefa", null, "challenge", "evening", 0), userId, "adult");
+        Assert.Equal(0, created.Tasks.Last().Points);
     }
 
     [Fact]

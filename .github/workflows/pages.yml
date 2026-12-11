@@ -52,6 +52,20 @@ jobs:
           grep -Fq "flutter_bootstrap.js?v=${PACUS_RELEASE}" index.html
           grep -Fq "main.dart.js?v=${PACUS_RELEASE}" flutter_bootstrap.js
 
+      - name: Measure release asset sizes
+        run: |
+          python - <<'PY'
+          import pathlib, os
+          root = pathlib.Path("build/web")
+          files = sorted(((f.stat().st_size, f.relative_to(root)) for f in root.rglob("*") if f.is_file()), reverse=True)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print("## Flutter Web asset size", file=out)
+              print(f"Total uncompressed: {sum(size for size, _ in files) / 1024 / 1024:.2f} MiB", file=out)
+              print("| File | KiB |\n|---|---:|", file=out)
+              for size, name in files[:8]:
+                  print(f"| `{name}` | {size / 1024:.1f} |", file=out)
+          PY
+
       - name: Preserve custom domain
         run: cp ../CNAME build/web/CNAME
 

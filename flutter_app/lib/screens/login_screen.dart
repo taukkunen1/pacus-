@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../ui/pacus_theme_menu.dart';
 import '../api.dart';
 import '../brand.dart';
 import '../models.dart';
@@ -261,23 +262,8 @@ class _LoginScreenState extends State<LoginScreen> {
           top: 12,
           right: 12,
           child: SafeArea(
-            child: PopupMenuButton<ThemeMode>(
-              tooltip: 'Aparência',
-              initialValue: widget.themeMode,
-              onSelected: widget.onThemeChanged,
-              icon: Icon(
-                widget.themeMode == ThemeMode.dark
-                    ? Icons.dark_mode_outlined
-                    : widget.themeMode == ThemeMode.light
-                        ? Icons.light_mode_outlined
-                        : Icons.brightness_auto_outlined,
-              ),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: ThemeMode.light, child: Text('Modo diurno')),
-                PopupMenuItem(value: ThemeMode.dark, child: Text('Modo noturno')),
-                PopupMenuItem(value: ThemeMode.system, child: Text('Seguir dispositivo')),
-              ],
-            ),
+            child: PacusThemeMenu(themeMode: widget.themeMode,
+                onChanged: widget.onThemeChanged, compact: true),
           ),
         ),
         Center(

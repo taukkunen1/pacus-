@@ -107,6 +107,8 @@ class _TomorrowScreenState extends State<TomorrowScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    borderRadius: BorderRadius.circular(22),
+                    isExpanded: true,
                     initialValue: period,
                     decoration: const InputDecoration(labelText: 'Quando?'),
                     items: const [
@@ -260,6 +262,8 @@ class _TomorrowScreenState extends State<TomorrowScreen> {
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
+                    borderRadius: BorderRadius.circular(22),
+                    isExpanded: true,
                     initialValue: period,
                     decoration: const InputDecoration(labelText: 'Quando?'),
                     items: const [

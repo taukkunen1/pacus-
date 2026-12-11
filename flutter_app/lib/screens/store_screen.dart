@@ -24,17 +24,26 @@ class _StoreScreenState extends State<StoreScreen> {
   int balance = 0;
   bool loading = true;
   String? error;
+  bool _fetching = false;
+  bool _fresh = false;
 
   @override void initState() { super.initState(); _load(); }
 
   Future<void> _load() async {
-    if (!mounted) return;
-    setState(() => loading = true);
+    if (!mounted || _fetching) return;
+    _fetching = true;
+    setState(() { loading = true; _fresh = false; });
+    final path = widget.session.isAdult ? '/store/items/all' : '/store/items';
     try {
+      if (items.isEmpty) {
+        final cached = await widget.api.readSnapshot(path);
+        if (!mounted) return;
+        if (cached is List) setState(() => items = _visibleItems(cached));
+      }
       // Independent reads share a single round-trip window.
       final results = await Future.wait<dynamic>([
         widget.api.getMap('/points'),
-        widget.api.getList(widget.session.isAdult ? '/store/items/all' : '/store/items'),
+        widget.api.getList(path),
         if (widget.session.isAdult) widget.api.getList('/store/redemptions/pending'),
       ]);
       if (!mounted) return;
@@ -45,19 +54,25 @@ class _StoreScreenState extends State<StoreScreen> {
       final pendingItems = rawPending.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       widget.onPendingChanged?.call(pendingItems.length);
       setState(() {
-        items = rawItems
-            .map((entry) => Map<String, dynamic>.from(entry as Map))
-            .where((item) => item['category'] != 'screen_time' && item['screenTimeMinutes'] == null)
-            .toList();
+        items = _visibleItems(rawItems);
         pending = pendingItems;
         balance = (points['balance'] as num?)?.toInt() ?? 0;
         loading = false;
+        _fresh = true;
         error = null;
       });
     } catch (e) {
       if (mounted) setState(() { loading = false; error = e.toString(); });
+    } finally {
+      _fetching = false;
     }
   }
+
+  List<Map<String, dynamic>> _visibleItems(List<dynamic> raw) => raw
+      .whereType<Map>()
+      .map((entry) => Map<String, dynamic>.from(entry))
+      .where((item) => item['category'] != 'screen_time' && item['screenTimeMinutes'] == null)
+      .toList();
 
   void _snack(String text) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -116,6 +131,8 @@ class _StoreScreenState extends State<StoreScreen> {
                 ]),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: category,
                   decoration: const InputDecoration(labelText: 'Categoria'),
                   items: const [
@@ -185,7 +202,7 @@ class _StoreScreenState extends State<StoreScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
-                onPressed: () => _edit(),
+                onPressed: _fresh ? () => _edit() : null,
                 icon: const Icon(Icons.add),
                 label: const Text('Novo item'),
               ),
@@ -201,8 +218,8 @@ class _StoreScreenState extends State<StoreScreen> {
                   title: Text(p['itemTitle']?.toString() ?? 'Item'),
                   subtitle: Text((p['cost'] ?? 0).toString() + ' PP'),
                   trailing: Wrap(spacing: 6, children: [
-                    IconButton(onPressed: () => _review(p['id'].toString(), true), icon: const Icon(Icons.check_circle), tooltip: 'Aprovar'),
-                    IconButton(onPressed: () => _review(p['id'].toString(), false), icon: const Icon(Icons.cancel_outlined), tooltip: 'Rejeitar'),
+                    IconButton(onPressed: _fresh ? () => _review(p['id'].toString(), true) : null, icon: const Icon(Icons.check_circle), tooltip: 'Aprovar'),
+                    IconButton(onPressed: _fresh ? () => _review(p['id'].toString(), false) : null, icon: const Icon(Icons.cancel_outlined), tooltip: 'Rejeitar'),
                   ]),
                 ),
               ),
@@ -210,6 +227,7 @@ class _StoreScreenState extends State<StoreScreen> {
           const SizedBox(height: 18),
           const Text('Recompensas', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           const SizedBox(height: 10),
+          if (items.isNotEmpty && loading) const LinearProgressIndicator(),
           if (items.isEmpty && loading) const Center(child: CircularProgressIndicator()),
           if (items.isEmpty && !loading && error == null)
             const Text('Nenhuma recompensa disponível por enquanto.'),
@@ -238,12 +256,12 @@ class _StoreScreenState extends State<StoreScreen> {
                   Wrap(spacing: 8, children: [
                     if (item['active'] != false)
                       FilledButton.tonal(
-                        onPressed: balance >= ((item['cost'] as num?)?.toInt() ?? 0) ? () => _redeem(item['id'].toString()) : null,
+                        onPressed: _fresh && balance >= ((item['cost'] as num?)?.toInt() ?? 0) ? () => _redeem(item['id'].toString()) : null,
                         child: const Text('Resgatar'),
                       ),
                     if (widget.session.isAdult) ...[
-                      OutlinedButton(onPressed: () => _edit(item), child: const Text('Editar')),
-                      OutlinedButton(onPressed: () => _toggle(item), child: Text(item['active'] == false ? 'Reativar' : 'Desativar')),
+                      OutlinedButton(onPressed: _fresh ? () => _edit(item) : null, child: const Text('Editar')),
+                      OutlinedButton(onPressed: _fresh ? () => _toggle(item) : null, child: Text(item['active'] == false ? 'Reativar' : 'Desativar')),
                     ],
                   ]),
                 ]),

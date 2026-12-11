@@ -15,7 +15,7 @@ O frontend oficial do PACUS é `flutter_app/`; o frontend HTML/CSS/JS legado foi
 - O histórico dos dias encerrados é preservado.
 - As tarefas do dia são independentes da configuração permanente.
 - Existem três tipos: `mandatory`, `expected`, `challenge`.
-- Cada tarefa vale de 1 a 10 Pacus Points. Tarefas não concluídas não descontam pontos.
+- Cada tarefa pode valer de 0 a 10 Pacus Points. Tarefas não concluídas não descontam pontos.
 - Tarefa concluída ganha pontos; não concluída ganha zero e não perde saldo.
 - 1 Pacus Point equivale a R$ 0,06 (configurável por família em `Settings.PointToBrlRate`).
 - O PACUS cresce uma vez por dia encerrado, independentemente da conclusão das tarefas.
@@ -35,7 +35,7 @@ O adulto cadastra itens (brinquedo, atividade, tempo de tela, outro); a criança
 - **Limite diário** (`dailyLimit`) — quantas vezes por dia operacional este item pode ser resgatado (pedidos rejeitados não contam para o limite).
 - **Tempo de tela concedido** (`screenTimeMinutes`) — ao aprovar, soma automaticamente esses minutos no game timer do dia (mesmo mecanismo dos botões +5/-5 min do adulto).
 
-Toda família nova recebe o item opcional **"30 minutos de tela" = 100 Pacus Points**, limitado a um resgate por dia. O backend limita a soma de recompensas de tela a 60 minutos adicionais por dia e a 60 minutos por item.
+Novas famílias não recebem um item padrão de tempo de tela; a API legada ainda mantém compatibilidade com itens antigos.
 
 ## Desenvolvimento local
 

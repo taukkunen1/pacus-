@@ -12,7 +12,7 @@ O controlador dos dados pessoais tratados pelo PACUS é:
 
 - **Contato para assuntos de privacidade e exercício de direitos LGPD:** 🔲 *(e-mail de contato a definir)*
 
-Esta política se aplica a todos os usuários do PACUS — adultos responsáveis e crianças cujas contas são criadas por eles — e descreve quais dados coletamos, por quê, por quanto tempo guardamos, com quem compartilhamos (ninguém, hoje) e quais direitos você tem sobre eles.
+Esta política se aplica a todos os usuários do PACUS — adultos responsáveis e crianças cujas contas são criadas por eles — e descreve quais dados coletamos, por quê, por quanto tempo guardamos, quais prestadores de infraestrutura processam dados e quais direitos você tem sobre eles.
 
 ## 2. Como uma conta é criada
 
@@ -51,11 +51,15 @@ Registramos internamente algumas ações administrativas sensíveis — exclusã
 
 ### 3.4 O que **não** coletamos
 
-Não coletamos dados sensíveis na forma do art. 5º, II da LGPD (origem racial ou étnica, convicção religiosa, opinião política, dado de saúde, biometria, orientação sexual, etc.). Não usamos cookies de rastreamento publicitário nem compartilhamos dados com redes de anúncio.
+Não solicitamos dados sensíveis no cadastro. Mensagens, imagens e textos livres podem conter dados sensíveis inseridos pelos usuários; evite incluir informações desnecessárias, especialmente dados de saúde. Não usamos cookies de rastreamento publicitário nem compartilhamos dados com redes de anúncio.
+
+### 3.4 Armazenamento no aparelho
+
+No aparelho, o PACUS guarda a sessão de acesso, uma versão limitada da rotina do dia e, quando utilizados, rascunhos de tarefas até sua confirmação. Os rascunhos são vinculados ao perfil e ao dia e não registram pontos no servidor até o envio. Ao sair da conta, esses dados locais são removidos pelo aplicativo. Em dispositivos compartilhados, encerre a sessão; não confie apenas em fechar a aba. Prévia de histórico, loja e personagem é mantida temporariamente em memória, não em armazenamento persistente.
 
 ## 4. Com quem compartilhamos seus dados
 
-Hoje, **não compartilhamos dados com nenhum terceiro** para fins comerciais ou de marketing. Os dados ficam armazenados em nossa infraestrutura de hospedagem (banco de dados MongoDB Atlas e servidor de aplicação), que atua estritamente como operador técnico — ou seja, processa os dados por nossa conta, sob nossas instruções, e não os usa para fins próprios.
+Hoje, **não compartilhamos dados com nenhum terceiro** para fins comerciais ou de marketing. Os dados ficam armazenados em nossa infraestrutura de hospedagem (banco de dados MongoDB Atlas e servidor de aplicação Fly.io, com frontend hospedado no GitHub Pages), que atua estritamente como operador técnico — ou seja, processa os dados por nossa conta, sob nossas instruções, e não os usa para fins próprios.
 
 🔲 *Se no futuro passarmos a usar outros serviços de terceiros (ex. envio de e-mail, análise de erros/crash reporting), esta seção deve ser atualizada para listá-los.*
 
@@ -80,7 +84,7 @@ Você tem direito a:
 - **Portabilidade** — baixar uma cópia de todos os dados da sua família em formato legível (JSON), direto no app (área de configurações do adulto) ou pedindo pelo e-mail de contato.
 - **Correção** — pedir a correção de dados incompletos, inexatos ou desatualizados.
 - **Eliminação** — excluir sua conta e os dados associados a qualquer momento (ver seção 6).
-- **Informação sobre compartilhamento** — saber com quem compartilhamos seus dados (ver seção 4 — hoje, ninguém).
+- **Informação sobre compartilhamento** — saber com quem compartilhamos seus dados (ver seção 4).
 - **Revogação do consentimento** — quando o tratamento depender de consentimento, você pode revogá-lo a qualquer momento.
 
 Para exercer qualquer um desses direitos, entre em contato pelo e-mail informado na seção 1.

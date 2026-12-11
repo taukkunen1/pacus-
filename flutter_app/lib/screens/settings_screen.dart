@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import '../ui/pacus_theme_menu.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 
@@ -165,8 +166,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _editTask([Map<String, dynamic>? task, String? suggestedTitle]) async {
     final title = TextEditingController(text: task?['title']?.toString() ?? suggestedTitle ?? '');
     final description = TextEditingController(text: task?['description']?.toString() ?? '');
-    final existingPoints = (task?['points'] as num?)?.toInt() ?? 1;
-    final points = TextEditingController(text: existingPoints > 0 ? existingPoints.toString() : '1');
+    final existingPoints = (task?['points'] as num?)?.toInt() ?? 0;
+    final points = TextEditingController(text: existingPoints.clamp(0, 10).toString());
     final minimum = TextEditingController(text: task?['minimumGoalLabel']?.toString() ?? '');
     final options = TextEditingController(text: ((task?['options'] as List?) ?? []).join(', '));
     final originalReasons = ((task?['reasons'] as List?) ?? []).join(' | ');
@@ -204,9 +205,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 TextField(controller: description, decoration: const InputDecoration(labelText: 'Descrição')),
                 const SizedBox(height: 8),
-                TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos (1–10; sem desconto)')),
+                TextField(controller: points, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Pontos opcionais (0–10)')),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: period,
                   decoration: const InputDecoration(labelText: 'Período'),
                   items: const [
@@ -218,6 +221,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: recurrence,
                   decoration: const InputDecoration(labelText: 'Recorrência'),
                   items: const [
@@ -290,9 +295,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             FilledButton(
               onPressed: () {
                 final pointValue = int.tryParse(points.text);
-                if (pointValue == null || pointValue < 1 || pointValue > 10) {
+                if (pointValue == null || pointValue < 0 || pointValue > 10) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Use de 1 a 10 pontos. Tarefas não descontam pontos.')),
+                    const SnackBar(content: Text('Use de 0 a 10 pontos. A tarefa pode ser feita sem recompensa.')),
                   );
                   return;
                 }
@@ -388,15 +393,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode_outlined), label: Text('Diurno')),
-                  ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode_outlined), label: Text('Noturno')),
-                  ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto_outlined), label: Text('Sistema')),
-                ],
-                selected: {widget.themeMode},
-                onSelectionChanged: (values) => widget.onThemeChanged(values.first),
-              ),
+              child: Row(children: [
+                Expanded(child: Text(pacusThemeLabel(widget.themeMode))),
+                PacusThemeMenu(themeMode: widget.themeMode, onChanged: widget.onThemeChanged),
+              ]),
             ),
           ),
           const SizedBox(height: 18),

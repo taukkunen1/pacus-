@@ -23,6 +23,7 @@ class _PointsScreenState extends State<PointsScreen> {
   int totalPages = 1;
   bool loading = true;
   String? error;
+  bool _fetching = false;
 
   @override void initState() { super.initState(); _load(reset: true); }
 
@@ -32,19 +33,19 @@ class _PointsScreenState extends State<PointsScreen> {
     final payload = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Ajustar saldo de pontos'),
+        title: const Text('Acrescentar pontos'),
         content: SizedBox(
           width: 420,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: balanceController,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Novo saldo absoluto'),
+              decoration: const InputDecoration(labelText: 'Novo saldo (igual ou maior)'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: reasonController,
-              decoration: const InputDecoration(labelText: 'Motivo do ajuste'),
+              decoration: const InputDecoration(labelText: 'Motivo do acréscimo'),
             ),
           ]),
         ),
@@ -52,7 +53,7 @@ class _PointsScreenState extends State<PointsScreen> {
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
           FilledButton(
             onPressed: () => Navigator.pop(context, {
-              'balance': int.tryParse(balanceController.text) ?? 0,
+              'balance': int.tryParse(balanceController.text) ?? -1,
               'reason': reasonController.text.trim().isEmpty ? null : reasonController.text.trim(),
             }),
             child: const Text('Salvar'),
@@ -73,19 +74,35 @@ class _PointsScreenState extends State<PointsScreen> {
   }
 
   Future<void> _load({bool reset = false}) async {
-    if (!mounted) return;
-    if (reset) { page = 1; transactions.clear(); balance = null; }
+    if (!mounted || _fetching) return;
+    _fetching = true;
+    if (reset) { page = 1; balance = null; }
     setState(() => loading = true);
     try {
-      balance ??= await widget.api.getMap('/points');
+      final results = await Future.wait<Map<String, dynamic>>([
+        widget.api.getMap('/points/transactions?page=$page&pageSize=20'),
+        if (balance == null) widget.api.getMap('/points'),
+      ]);
       if (!mounted) return;
+      final data = results.first;
+      balance ??= results.last;
       widget.onBalanceChanged(balance!);
-      final data = await widget.api.getMap('/points/transactions?page=' + page.toString() + '&pageSize=20');
-      transactions.addAll((data['items'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
-      totalPages = (data['totalPages'] as num?)?.toInt() ?? 1;
-      if (mounted) setState(() { loading = false; error = null; });
+      setState(() {
+        if (reset) transactions.clear();
+        transactions.addAll((data['items'] as List? ?? []).whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e)));
+        totalPages = (data['totalPages'] as num?)?.toInt() ?? 1;
+        loading = false;
+        error = null;
+      });
     } catch (e) {
-      if (mounted) setState(() { loading = false; error = e.toString(); });
+      if (mounted) setState(() {
+        if (!reset && page > 1) page--;
+        loading = false;
+        error = e.toString();
+      });
+    } finally {
+      _fetching = false;
     }
   }
 
@@ -103,7 +120,7 @@ class _PointsScreenState extends State<PointsScreen> {
               child: OutlinedButton.icon(
                 onPressed: loading || balance == null ? null : _adjustBalance,
                 icon: const Icon(Icons.tune),
-                label: const Text('Ajustar saldo'),
+                label: const Text('Acrescentar pontos'),
               ),
             ),
           const SizedBox(height: 18),

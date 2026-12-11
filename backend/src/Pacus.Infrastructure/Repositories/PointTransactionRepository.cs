@@ -118,14 +118,15 @@ public class PointTransactionRepository : IPointTransactionRepository
     {
         var filter = Builders<PointTransaction>.Filter.Eq(t => t.FamilyId, userId);
 
-        var totalCount = await _context.PointTransactions.CountDocumentsAsync(filter);
-        var items = await _context.PointTransactions.Find(filter)
+        var countTask = _context.PointTransactions.CountDocumentsAsync(filter);
+        var itemsTask = _context.PointTransactions.Find(filter)
             .SortByDescending(t => t.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Limit(pageSize)
             .ToListAsync();
 
-        return (items, totalCount);
+        await Task.WhenAll(countTask, itemsTask);
+        return (await itemsTask, await countTask);
     }
 
     public Task<List<PointTransaction>> GetAllByFamilyAsync(ObjectId familyId) =>

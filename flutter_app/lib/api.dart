@@ -10,13 +10,69 @@ class ApiException implements Exception {
   @override String toString() => message;
 }
 
+class _ReadSnapshot {
+  const _ReadSnapshot(this.json, this.savedAt);
+  final String json;
+  final DateTime savedAt;
+}
+
 class PacusApi {
   PacusApi({http.Client? client}) : _client = client ?? http.Client();
   static const baseUrl = String.fromEnvironment('PACUS_API_BASE_URL', defaultValue: 'https://pacus-pacus-api.fly.dev/api/v1');
   static const _tokenKey = 'pacus.auth.token', _roleKey = 'pacus.auth.role', _userIdKey = 'pacus.auth.userId', _nameKey = 'pacus.auth.name';
   static const _routineCacheKey = 'pacus.today.cache.v1';
+  static const _draftKey = 'pacus.today.drafts.v1';
+  Future<void> _draftTail = Future<void>.value();
+  int _draftGeneration = 0;
   final http.Client _client;
   final _inflightGets = <String, Future<http.Response>>{};
+  final _snapshots = <String, _ReadSnapshot>{};
+  int _cacheGeneration = 0;
+  static const _snapshotTtl = Duration(seconds: 45);
+  static const _maxSnapshotEntries = 16;
+  static const _maxSnapshotBytes = 128 * 1024;
+
+  bool _snapshotAllowed(String path) =>
+      path == '/pacus/me' || path == '/store/items' ||
+      path == '/store/items/all' || path == '/history?page=1&pageSize=20';
+
+  void _invalidateReads() {
+    _cacheGeneration++;
+    _snapshots.clear();
+    _inflightGets.clear();
+  }
+
+  // Read-only previews: no disk storage, no cached balances, chat, tokens,
+  // pending redemptions or mutation responses. Always revalidate on screen entry.
+  Future<dynamic> readSnapshot(String path) async {
+    if (!_snapshotAllowed(path)) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      final token = prefs.getString(_tokenKey);
+      if (token == null || token.isEmpty) return null;
+      final key = '$token|$path';
+      final entry = _snapshots[key];
+      if (entry == null) return null;
+      if (DateTime.now().difference(entry.savedAt) >= _snapshotTtl) {
+        _snapshots.remove(key);
+        return null;
+      }
+      return jsonDecode(entry.json);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _saveSnapshot(String path, String token, String json) {
+    if (!_snapshotAllowed(path) || json.length > _maxSnapshotBytes) return;
+    final key = '$token|$path';
+    _snapshots.remove(key);
+    if (_snapshots.length >= _maxSnapshotEntries) {
+      _snapshots.remove(_snapshots.keys.first);
+    }
+    _snapshots[key] = _ReadSnapshot(json, DateTime.now());
+  }
   Future<void> _routineTail = Future<void>.value();
 
   // Serialize routine work across HomeScreen instances (including tab changes).
@@ -44,18 +100,82 @@ class PacusApi {
   }
 
   Future<void> logout() async {
-    _inflightGets.clear();
+    _invalidateReads();
+    _draftGeneration++;
+    await _draftTail;
     final prefs = await SharedPreferences.getInstance();
-    for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey]) { await prefs.remove(key); }
+    for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey, _draftKey]) { await prefs.remove(key); }
   }
 
   static String _localDate() => DateTime.now().toIso8601String().split('T').first;
+
+  bool _sameDraftSession(SharedPreferences prefs, AuthSession session) =>
+      session.userId.isNotEmpty && prefs.getString(_tokenKey) == session.token &&
+      prefs.getString(_userIdKey) == session.userId &&
+      prefs.getString(_roleKey) == session.role;
+
+  // Drafts are suggestions awaiting explicit confirmation, not server writes.
+  // They contain only task identifiers and desired/base values, never points
+  // ledger entries, notes, credentials or authorization to replay a request.
+  Future<List<Map<String, dynamic>>> readTaskDrafts(
+      AuthSession session, DailyRoutine routine) async {
+    try {
+      await _draftTail;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      if (!_sameDraftSession(prefs, session) ||
+          routine.date != _localDate() || routine.id.isEmpty) return [];
+      final raw = prefs.getString(_draftKey);
+      if (raw == null) return [];
+      final data = jsonDecode(raw);
+      if (data is! Map || data['userId'] != session.userId ||
+          data['role'] != session.role || data['day'] != routine.date ||
+          data['routineId'] != routine.id || data['drafts'] is! List) return [];
+      return (data['drafts'] as List).take(64).whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['taskId'] is String && e['baseStatus'] is String &&
+              e['basePoints'] is int &&
+              (e['baseOption'] == null || e['baseOption'] is String) &&
+              ((e['done'] is bool && e['option'] == null) ||
+               (e['done'] == null && e['option'] is String)))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<bool> saveTaskDrafts(AuthSession session, DailyRoutine routine,
+      List<Map<String, dynamic>> drafts) {
+    final generation = _draftGeneration;
+    final result = _draftTail.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        if (generation != _draftGeneration || !_sameDraftSession(prefs, session) ||
+            routine.date != _localDate() || routine.id.isEmpty ||
+            drafts.length > 64) return false;
+        if (drafts.isEmpty) return await prefs.remove(_draftKey);
+        final encoded = jsonEncode({
+          'userId': session.userId, 'role': session.role,
+          'day': routine.date, 'routineId': routine.id,
+          'drafts': drafts,
+        });
+        if (encoded.length > 32 * 1024) return false;
+        return await prefs.setString(_draftKey, encoded);
+      } catch (_) {
+        return false;
+      }
+    });
+    _draftTail = result.then<void>((_) {});
+    return result;
+  }
 
   // Only the latest confirmed routine, for the current session and local day.
   // No credentials, chat, history, ledger or pending writes in this cache.
   Future<DailyRoutine?> readCachedToday(AuthSession session) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       if (session.userId.isEmpty || prefs.getString(_tokenKey) != session.token ||
           prefs.getString(_userIdKey) != session.userId) return null;
       final encoded = prefs.getString(_routineCacheKey);
@@ -80,6 +200,7 @@ class PacusApi {
       if (raw is! Map<String, dynamic> || raw['date'] != _localDate() ||
           raw['id'] == null || raw['tasks'] is! List) return;
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       final userId = prefs.getString(_userIdKey);
       final role = prefs.getString(_roleKey);
       if (prefs.getString(_tokenKey) != expectedToken ||
@@ -138,10 +259,27 @@ class PacusApi {
       _taskMutation('/daily-tasks/$taskId/option', method: 'PUT',
           body: {'selectedOption': option}, expectedToken: expectedToken);
 
+  // Explicit offline reconciliation: never retry a conflict without a fresh
+  // comparison of the server state and another user confirmation.
+  Future<DailyRoutine> applyTaskDraft(String taskId, {required String expectedToken,
+      bool? done, String? option}) {
+    if ((done == null) == (option == null)) {
+      throw const ApiException('Rascunho inválido.');
+    }
+    if (done != null) {
+      return _taskMutation('/daily-tasks/$taskId/${done ? 'complete' : 'reopen'}',
+          method: 'POST', expectedToken: expectedToken, maxConflictRetries: 0);
+    }
+    return _taskMutation('/daily-tasks/$taskId/option', method: 'PUT',
+        body: {'selectedOption': option}, expectedToken: expectedToken,
+        maxConflictRetries: 0);
+  }
+
   // Retry only explicit version conflicts. Do not replay ambiguous network
   // failures: the server may already have committed the task and its points.
   Future<DailyRoutine> _taskMutation(String path, {
     required String method, Object? body, String? expectedToken,
+    int maxConflictRetries = 2,
   }) async {
     for (var attempt = 0; ; attempt++) {
       try {
@@ -151,7 +289,7 @@ class PacusApi {
         if (expectedToken != null) await _cacheConfirmed(raw, expectedToken);
         return routine;
       } on ApiException catch (e) {
-        if (e.statusCode != 409 || attempt >= 2) rethrow;
+        if (e.statusCode != 409 || attempt >= maxConflictRetries) rethrow;
         await Future<void>.delayed(Duration(milliseconds: 150 * (attempt + 1)));
       }
     }
@@ -159,6 +297,7 @@ class PacusApi {
 
   Future<dynamic> request(String path, {String method = 'GET', Object? body, bool authenticated = true, String? expectedToken}) async {
     final prefs = await SharedPreferences.getInstance();
+    if (expectedToken != null) await prefs.reload();
     final token = authenticated ? prefs.getString(_tokenKey) : null;
     if (expectedToken != null && token != expectedToken) {
       throw const ApiException('A sessão mudou. Entre novamente.');
@@ -169,13 +308,23 @@ class PacusApi {
     };
     final uri = Uri.parse('$baseUrl$path');
     final encoded = body == null ? null : jsonEncode(body);
-    if (method != 'GET') _inflightGets.clear();
+    final writing = method != 'GET';
+    if (writing) _invalidateReads();
+    final generation = _cacheGeneration;
     late http.Response response;
+    try {
     switch (method) {
       case 'POST': response = await _client.post(uri, headers: headers, body: encoded); break;
       case 'PUT': response = await _client.put(uri, headers: headers, body: encoded); break;
       case 'DELETE': response = await _client.delete(uri, headers: headers, body: encoded); break;
       default: response = await _getResponse(uri, headers, token, path);
+    }
+    } finally {
+      if (writing) _invalidateReads();
+    }
+    if (expectedToken != null) await prefs.reload();
+    if (authenticated && prefs.getString(_tokenKey) != token) {
+      throw const ApiException('A sessão mudou. Entre novamente.');
     }
     if (response.statusCode == 401 && authenticated && prefs.getString(_tokenKey) == token) {
       await logout();
@@ -189,7 +338,13 @@ class PacusApi {
       throw ApiException(message, response.statusCode);
     }
     if (response.statusCode == 204 || response.bodyBytes.isEmpty) return <String, dynamic>{};
-    return jsonDecode(utf8.decode(response.bodyBytes));
+    final json = utf8.decode(response.bodyBytes);
+    final decoded = jsonDecode(json);
+    if (!writing && authenticated && token != null && token.isNotEmpty &&
+        generation == _cacheGeneration && prefs.getString(_tokenKey) == token) {
+      _saveSnapshot(path, token, json);
+    }
+    return decoded;
   }
 
   // Share concurrent read-only requests, not writes or routine reads (which
@@ -198,7 +353,7 @@ class PacusApi {
       String? token, String path) async {
     final safe = path == '/chat/unread-count' || path == '/store/redemptions/pending' ||
         path == '/points' || path == '/store/items' || path == '/store/items/all' ||
-        path == '/chat/messages';
+        path == '/chat/messages' || _snapshotAllowed(path);
     if (!safe) return _client.get(uri, headers: headers).timeout(const Duration(seconds: 45));
     final key = '${token ?? ''}|$path';
     final existing = _inflightGets[key];
@@ -213,9 +368,12 @@ class PacusApi {
   }
 
   Future<void> _persistSession(AuthSession session) async {
-    _inflightGets.clear();
+    _invalidateReads();
+    _draftGeneration++;
+    await _draftTail;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_routineCacheKey);
+    await prefs.remove(_draftKey);
     await prefs.setString(_tokenKey, session.token); await prefs.setString(_roleKey, session.role);
     await prefs.setString(_userIdKey, session.userId); await prefs.setString(_nameKey, session.name);
   }
@@ -236,5 +394,9 @@ class PacusApi {
     await request(path, method: 'DELETE');
   }
 
-  void dispose() => _client.close();
+  void dispose() {
+    _invalidateReads();
+    _draftGeneration++;
+    _client.close();
+  }
 }

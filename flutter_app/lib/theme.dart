@@ -153,7 +153,29 @@ class PacusTheme {
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        textStyle: text.bodyMedium,
+        labelTextStyle: WidgetStatePropertyAll(text.bodyMedium),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      ),
+      dropdownMenuTheme: DropdownMenuThemeData(
+        textStyle: text.bodyMedium,
+        menuStyle: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
+          shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          textStyle: WidgetStatePropertyAll(text.labelLarge),
+          minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        titleTextStyle: text.titleMedium,
+        subtitleTextStyle: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: scheme.surfaceContainerLow,

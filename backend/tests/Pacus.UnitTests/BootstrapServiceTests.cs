@@ -13,10 +13,10 @@ public class BootstrapServiceTests
 {
     private static BootstrapRequest ValidRequest() =>
         new(
-            AdultName: "Pedro",
+            AdultName: "Responsável Exemplo",
             AdultEmail: $"pedro-{Guid.NewGuid():N}@example.com",
             AdultPassword: "senha-forte-123",
-            ChildName: "Hector",
+            ChildName: "Membro Exemplo",
             ChildPin: "1234",
             ResponsibleConsent: true
         );
@@ -56,13 +56,13 @@ public class BootstrapServiceTests
     }
 
     [Theory]
-    [InlineData("", "pedro@example.com", "senha-forte-123", "Hector", "1234")] // nome do adulto vazio
-    [InlineData("Pedro", "", "senha-forte-123", "Hector", "1234")] // email vazio
-    [InlineData("Pedro", "nao-e-email", "senha-forte-123", "Hector", "1234")] // email invalido
-    [InlineData("Pedro", "pedro@example.com", "curta", "Hector", "1234")] // senha curta (< 8)
-    [InlineData("Pedro", "pedro@example.com", "senha-forte-123", "", "1234")] // nome da crianca vazio
-    [InlineData("Pedro", "pedro@example.com", "senha-forte-123", "Hector", "12")] // PIN curto
-    [InlineData("Pedro", "pedro@example.com", "senha-forte-123", "Hector", "abcd")] // PIN nao numerico
+    [InlineData("", "responsavel@example.com", "senha-forte-123", "Membro Exemplo", "1234")] // nome do adulto vazio
+    [InlineData("Responsável Exemplo", "", "senha-forte-123", "Membro Exemplo", "1234")] // email vazio
+    [InlineData("Responsável Exemplo", "nao-e-email", "senha-forte-123", "Membro Exemplo", "1234")] // email invalido
+    [InlineData("Responsável Exemplo", "responsavel@example.com", "curta", "Membro Exemplo", "1234")] // senha curta (< 8)
+    [InlineData("Responsável Exemplo", "responsavel@example.com", "senha-forte-123", "", "1234")] // nome da crianca vazio
+    [InlineData("Responsável Exemplo", "responsavel@example.com", "senha-forte-123", "Membro Exemplo", "12")] // PIN curto
+    [InlineData("Responsável Exemplo", "responsavel@example.com", "senha-forte-123", "Membro Exemplo", "abcd")] // PIN nao numerico
     public async Task CriaFamilia_ComEntradaInvalida_LancaValidationException(
         string adultName, string adultEmail, string adultPassword, string childName, string childPin)
     {

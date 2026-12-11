@@ -84,7 +84,8 @@ public class PointTransactionRepository : IPointTransactionRepository
                 .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);
             var effective = reward?.Total ?? 0;
             var reached = (total?.Total ?? 0) >= goalMl;
-            var delta = reached ? (effective <= 0 ? rewardPoints - effective : 0) : (effective > 0 ? -effective : 0);
+            if (effective < 0) throw new ConflictException("Registro antigo de hidratação requer conferência do extrato.");
+            var delta = reached ? (effective == 0 ? rewardPoints : 0) : (effective > 0 ? -effective : 0);
             if (delta == 0) return true;
             var balance = await _context.PointTransactions.Aggregate(handle).Match(t => t.FamilyId == familyId)
                 .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);

@@ -248,4 +248,42 @@ void main() {
     expect(await api.readCachedToday(session), isNull);
     api.dispose();
   });
+
+  test('leituras simultaneas seguras compartilham uma requisicao', () async {
+    final started = Completer<void>();
+    final response = Completer<http.Response>();
+    var calls = 0;
+    final api = PacusApi(client: MockClient((request) async {
+      calls++;
+      if (!started.isCompleted) started.complete();
+      return response.future;
+    }));
+    final first = api.getMap('/chat/unread-count');
+    await started.future;
+    final second = api.getMap('/chat/unread-count');
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 1);
+    response.complete(http.Response('{"unreadCount":2}', 200));
+    expect((await first)['unreadCount'], 2);
+    expect((await second)['unreadCount'], 2);
+    await api.getMap('/chat/unread-count');
+    expect(calls, 2);
+    api.dispose();
+  });
+
+  test('leituras de rotina nao sao deduplicadas', () async {
+    final response = Completer<http.Response>();
+    var calls = 0;
+    final api = PacusApi(client: MockClient((_) async {
+      calls++;
+      return response.future;
+    }));
+    final first = api.getToday();
+    final second = api.getToday();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 2);
+    response.complete(http.Response('{"id":"r1","tasks":[]}', 200));
+    await Future.wait([first, second]);
+    api.dispose();
+  });
 }

@@ -26,8 +26,37 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
+class _PendingTaskChange {
+  const _PendingTaskChange(this.routineId, this.taskId, {this.done, this.option});
+  final String routineId, taskId;
+  final bool? done;
+  final String? option;
+}
+
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DailyRoutine? routine;
+  final _pending = <_PendingTaskChange>[];
+
+  DailyRoutine? get _visibleRoutine {
+    final confirmed = routine;
+    if (confirmed == null || _pending.isEmpty) return confirmed;
+    return confirmed.withTasks(confirmed.tasks.map((task) {
+      var visible = task;
+      for (final change in _pending) {
+        if (change.routineId == confirmed.id && change.taskId == task.id) {
+          visible = visible.withLocalSelection(done: change.done, option: change.option);
+        }
+      }
+      return visible;
+    }).toList());
+  }
+
+  void _notifyPending() {
+    final value = _visibleRoutine;
+    if (!mounted || value == null) return;
+    widget.onPendingChanged?.call(widget.session.isAdult ? 0 :
+        math.max(0, value.totalTasks - value.doneTasks));
+  }
   bool loading = true;
   String? error;
   bool slowLoading = false;
@@ -86,7 +115,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _load() async {
+  Future<void> _load() => widget.api.runRoutineAction(_loadNow);
+
+  Future<void> _loadNow() async {
+    if (!mounted) return;
     if (mounted && routine == null) {
       setState(() {
         loading = true;
@@ -101,16 +133,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     try {
       final value = await widget.api.getToday();
-      routine = value;
-      widget.onPendingChanged?.call(
-        widget.session.isAdult
-            ? 0
-            : math.max(
-                0,
-                value.totalTasks - value.doneTasks,
-              ),
-      );
       if (mounted) {
+        routine = value;
+        _notifyPending();
         setState(() {
           loading = false;
           slowLoading = false;
@@ -131,28 +156,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _toggleTask(DailyTask task) async {
-    final completingTask = !task.isDone;
-    try {
-      if (task.isDone) {
-        await widget.api.reopenTask(task.id);
-      } else {
-        await widget.api.completeTask(task.id);
-      }
-      final updated = await widget.api.getToday();
-      widget.onPendingChanged?.call(
-        widget.session.isAdult ? 0 : math.max(0, updated.totalTasks - updated.doneTasks),
-      );
-      if (!mounted) return;
-      setState(() => routine = updated);
+    final current = _visibleRoutine;
+    if (current == null) return;
+    final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
+    if (latest.isEmpty) return;
+    await _queueTaskChange(task, _PendingTaskChange(current.id, task.id,
+        done: !latest.first.isDone));
+  }
 
-      if (completingTask && !widget.session.isAdult) {
+  Future<void> _queueTaskChange(DailyTask task, _PendingTaskChange change) async {
+    final api = widget.api;
+    final token = widget.session.token;
+    final isAdult = widget.session.isAdult;
+    setState(() { _pending.add(change); error = null; });
+    _notifyPending();
+
+    await api.runRoutineAction(() async {
+      DailyRoutine? updated;
+      Object? failure;
+      try {
+        if (change.done == true) {
+          updated = await api.completeTask(change.taskId, expectedToken: token);
+        } else if (change.done == false) {
+          updated = await api.reopenTask(change.taskId, expectedToken: token);
+        } else {
+          updated = await api.selectTaskOption(change.taskId, change.option!, expectedToken: token);
+        }
+      } catch (e) {
+        failure = e;
+        // A lost response is not proof of a failed write. Re-read rather than
+        // automatically awarding/reversing points again.
+        if (mounted) {
+          try {
+            updated = await api.getToday();
+          } catch (_) {}
+        }
+      }
+      if (!mounted) return;
+      final confirmed = updated;
+      setState(() {
+        _pending.remove(change);
+        if (confirmed != null) routine = confirmed;
+        if (failure != null) {
+          error = confirmed == null
+              ? 'Não foi possível confirmar a alteração. Atualize a rotina e tente novamente.'
+              : 'Houve um problema ao salvar. A rotina foi atualizada; confira a tarefa.';
+        }
+      });
+      _notifyPending();
+
+      if (failure == null && confirmed != null && change.done == true && !isAdult &&
+          !_pending.any((p) => p.taskId == task.id && p.done == false)) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(pickEffortMessage(task, updated.tasks))),
+          SnackBar(content: Text(pickEffortMessage(task, confirmed.tasks))),
         );
       }
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    });
   }
 
   Future<void> _moveTaskWithinPeriod(DailyTask task, int delta) async {
@@ -177,17 +236,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       rebuilt.addAll(items);
     }
 
-    try {
-      await widget.api.request(
-        '/daily-routines/today/order',
-        method: 'PUT',
-        body: rebuilt.map((t) => t.id).toList(),
-      );
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request(
+          '/daily-routines/today/order',
+          method: 'PUT',
+          body: rebuilt.map((t) => t.id).toList(),
+        );
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _createDailyTask() async {
@@ -264,13 +327,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     description.dispose();
     points.dispose();
     if (payload == null || (payload['title']?.toString() ?? '').isEmpty) return;
-    try {
-      await widget.api.request('/daily-tasks', method: 'POST', body: payload);
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks', method: 'POST', body: payload);
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _deleteDailyTask(DailyTask task) async {
@@ -287,23 +354,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (permanent == null) return;
-    try {
-      await widget.api.delete('/daily-tasks/${task.id}?permanent=$permanent');
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.delete('/daily-tasks/${task.id}?permanent=$permanent');
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _selectOption(DailyTask task, String option) async {
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/option', method: 'PUT', body: {'selectedOption': option});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    final current = _visibleRoutine;
+    if (current == null) return;
+    final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
+    if (latest.isEmpty || latest.first.selectedOption == option) return;
+    await _queueTaskChange(task, _PendingTaskChange(current.id, task.id, option: option));
   }
 
   Future<void> _editDailyTask(DailyTask task) async {
@@ -367,13 +436,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     title.dispose(); description.dispose(); points.dispose();
     if (payload == null) return;
-    try {
-      await widget.api.request('/daily-tasks/' + task.id, method: 'PUT', body: payload);
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks/' + task.id, method: 'PUT', body: payload);
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _setInitiative(DailyTask task) async {
@@ -389,13 +462,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (value == null) return;
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/initiative', method: 'PUT', body: {'initiative': value});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks/' + task.id + '/initiative', method: 'PUT', body: {'initiative': value});
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _setSkipReason(DailyTask task) async {
@@ -418,13 +495,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (value == null) return;
-    try {
-      await widget.api.request('/daily-tasks/' + task.id + '/skip-reason', method: 'PUT', body: {'reason': value, 'note': null});
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-tasks/' + task.id + '/skip-reason', method: 'PUT', body: {'reason': value, 'note': null});
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   // Mesmo planejamento visual da noite, limitado ao periodo escolhido.
@@ -502,17 +583,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       return task;
     }).toList();
-    try {
-      await widget.api.request(
-        '/daily-routines/today/order',
-        method: 'PUT',
-        body: reordered.map((t) => t.id).toList(),
-      );
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request(
+          '/daily-routines/today/order',
+          method: 'PUT',
+          body: reordered.map((t) => t.id).toList(),
+        );
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   Future<void> _planEvening(DailyRoutine value) async {
@@ -567,15 +652,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (accepted != true) return;
-    try {
-      await widget.api.request('/daily-routines/today/evening-plan', method: 'PUT', body: {
-        'items': ordered.map((t) => {'taskId': t.id, 'approxLabel': null}).toList(),
-      });
-      final updated = await widget.api.getToday();
-      if (mounted) setState(() => routine = updated);
-    } catch (e) {
-      if (mounted) setState(() => error = e.toString());
-    }
+    await widget.api.runRoutineAction(() async {
+      if (!mounted) return;
+      try {
+        await widget.api.request('/daily-routines/today/evening-plan', method: 'PUT', body: {
+          'items': ordered.map((t) => {'taskId': t.id, 'approxLabel': null}).toList(),
+        });
+        final updated = await widget.api.getToday();
+        if (mounted) setState(() => routine = updated);
+        _notifyPending();
+      } catch (e) {
+        if (mounted) setState(() => error = e.toString());
+      }
+    });
   }
 
   @override
@@ -605,7 +694,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (routine == null) {
       return Scaffold(body: Center(child: FilledButton(onPressed: _load, child: Text(error ?? 'Tentar novamente'))));
     }
-    final r = routine!;
+    final r = _visibleRoutine!;
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -621,7 +710,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        actions: [IconButton(onPressed: widget.onLogout, tooltip: 'Sair', icon: const Icon(Icons.logout))],
+        actions: [IconButton(onPressed: _pending.isEmpty ? widget.onLogout : null, tooltip: 'Sair', icon: const Icon(Icons.logout))],
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -635,6 +724,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   if (error != null) ...[
                     MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: () => setState(() => error = null), child: const Text('Fechar'))]),
                     const SizedBox(height: 12),
+                  ],
+                  if (_pending.isNotEmpty) ...[
+                    const LinearProgressIndicator(),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6),
+                      child: Text('Salvando alterações…'),
+                    ),
                   ],
                   _progressCard(r),
                   if (r.tomorrowPlanConfirmedAt != null) ...[

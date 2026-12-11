@@ -149,6 +149,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     final api = widget.api;
     final session = widget.session;
+    final startedDay = lastDayKey;
     setState(() {
       _refreshing = true;
       if (routine == null) {
@@ -179,7 +180,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     try {
       final value = await api.getTodayForHome(expectedToken: session.token);
-      if (mounted) {
+      if (mounted && startedDay == lastDayKey) {
         final sameRoutine = routine?.id == value.id && routine?.date == value.date;
         final drafts = sameRoutine ? null : await api.readTaskDrafts(session, value);
         if (!mounted) return;
@@ -211,7 +212,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     } finally {
       slowLoadTimer?.cancel();
-      if (mounted) setState(() => _refreshing = false);
+      if (mounted) {
+        setState(() => _refreshing = false);
+        if (startedDay != lastDayKey) {
+          // Let the serialized load finish before requesting the new day.
+          unawaited(Future<void>.delayed(Duration.zero, () async {
+            if (mounted) await _load();
+          }));
+        }
+      }
     }
   }
 
@@ -301,6 +310,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() => routine = current);
         for (final draft in List<Map<String, dynamic>>.from(_drafts)) {
           if (!mounted) return;
+          if (current.id != original.id ||
+              current.date != DateTime.now().toIso8601String().split('T').first) {
+            setState(() {
+              _drafts.clear();
+              error = 'O dia mudou durante o envio. Atualize a rotina.';
+              _fromCache = true;
+            });
+            break;
+          }
           final task = current.tasks.where((t) =>
               t.id == draft['taskId'] && !t.isDeleted).firstOrNull;
           final done = draft['done'] as bool?;
@@ -334,9 +352,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           }
         }
       });
-    } catch (_) {
+    } catch (e) {
       if (mounted) setState(() {
-        _fromCache = true;
+        if (e is ApiException && (e.statusCode == 401 || e.statusCode == 403 ||
+            e.message.startsWith('A sessão mudou'))) {
+          routine = null;
+          _drafts.clear();
+          _fromCache = false;
+        } else {
+          _fromCache = true;
+        }
         error = 'Envio não confirmado. Atualize a rotina antes de tentar novamente.';
       });
     } finally {

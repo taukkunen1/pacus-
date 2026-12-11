@@ -14,7 +14,7 @@ public class StoreItem
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
     public int Cost { get; set; }
-    public string Category { get; set; } = "other"; // screen_time | toy | activity | other
+    public string Category { get; set; } = "other"; // toy | activity | other
     public string? Icon { get; set; }
     public bool Active { get; set; } = true;
     public int? Stock { get; set; } // null = ilimitado
@@ -24,10 +24,10 @@ public class StoreItem
     // StoreService.RequestRedemptionAsync). null = sem limite diario.
     public int? DailyLimit { get; set; }
 
-    // Ao aprovar um resgate deste item, quantos minutos extras somar no game timer
-    // do dia (StoreService.ApproveRedemptionAsync chama DailyRoutineService.AdjustGameTimerAsync).
-    // null = este item nao concede tempo de tela.
-    public int? ScreenTimeMinutes { get; set; }
+    // Read compatibility only: identify retired records without deleting history.
+    [BsonElement("screenTimeMinutes")]
+    [BsonIgnoreIfNull]
+    public int? LegacyScreenTimeMinutes { get; set; }
 
     public ObjectId CreatedBy { get; set; }
     public DateTime CreatedAt { get; set; }

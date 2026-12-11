@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Pacus.Application.DTOs;
 using Pacus.Application.Interfaces;
 using Pacus.Application.Services;
+using Pacus.Api.Security;
 
 namespace Pacus.Api.Controllers;
 
@@ -14,7 +15,26 @@ public class AuthController : ControllerBase
 {
     private readonly IAuthService _authService;
 
-    public AuthController(IAuthService authService) => _authService = authService;
+    private readonly BrowserSessionService _sessions;
+    public AuthController(IAuthService authService, BrowserSessionService sessions)
+    {
+        _authService = authService;
+        _sessions = sessions;
+    }
+
+    [Authorize]
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout()
+    {
+        if (!_sessions.IsAllowed(Request) || User.Identity?.AuthenticationType != BrowserSessionService.Scheme)
+            return BadRequest(new { error = "Sessão de navegador inválida." });
+        await _sessions.EndAsync(HttpContext);
+        return NoContent();
+    }
+
+    [Authorize]
+    [HttpGet("session")]
+    public IActionResult Session() => Ok(new { status = "ok" });
 
     [Authorize]
     [HttpPost("revoke-sessions")]
@@ -22,6 +42,8 @@ public class AuthController : ControllerBase
         [FromServices] ICurrentUserService currentUser)
     {
         await users.RevokeSessionsAsync(currentUser.UserId);
+        if (_sessions.IsAllowed(Request) && User.Identity?.AuthenticationType == BrowserSessionService.Scheme)
+            await _sessions.EndAsync(HttpContext);
         return NoContent();
     }
 
@@ -38,7 +60,10 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (_sessions.WantsCookie(Request) && !_sessions.IsAllowed(Request))
+                return Unauthorized(new { error = "Origem de sessão inválida." });
             var result = await _authService.AdultLoginAsync(request.Email, request.Password);
+            if (_sessions.WantsCookie(Request)) result = await _sessions.IssueAsync(HttpContext, result);
             return Ok(result);
         }
         catch (UnauthorizedAccessException ex)
@@ -53,7 +78,10 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (_sessions.WantsCookie(Request) && !_sessions.IsAllowed(Request))
+                return Unauthorized(new { error = "Origem de sessão inválida." });
             var result = await _authService.ChildLoginAsync(request.UserId, request.Pin);
+            if (_sessions.WantsCookie(Request)) result = await _sessions.IssueAsync(HttpContext, result);
             return Ok(result);
         }
         catch (UnauthorizedAccessException ex)

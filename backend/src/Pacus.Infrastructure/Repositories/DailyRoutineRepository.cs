@@ -103,6 +103,10 @@ public class DailyRoutineRepository : IDailyRoutineRepository
             .SortByDescending(r => r.Date)
             .FirstOrDefaultAsync();
 
+    public Task<List<DailyRoutine>> GetRecentForSuggestionsAsync(ObjectId familyId, int limit) =>
+        _context.DailyRoutines.Find(r => r.FamilyId == familyId && r.Status != Domain.Enums.RoutineStatus.Planned)
+            .SortByDescending(r => r.Date).Limit(Math.Clamp(limit, 1, 30)).ToListAsync();
+
     public Task<List<DailyRoutine>> GetAllByFamilyAsync(ObjectId familyId) =>
         _context.DailyRoutines.Find(r => r.FamilyId == familyId)
             .SortByDescending(r => r.Date)

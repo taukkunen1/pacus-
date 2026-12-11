@@ -31,9 +31,8 @@ pontos extras. A meta do aplicativo é uma configuração familiar, não uma rec
 médica.
 
 ## Loja de Pacus Points
-O adulto cadastra itens (brinquedo, atividade, tempo de tela, outro); a criança solicita o resgate e o adulto aprova ou rejeita. Ao aprovar, o saldo é debitado (nunca na solicitação). Cada item pode opcionalmente ter:
+O adulto cadastra itens (brinquedo, atividade, outro); a criança solicita o resgate e o adulto aprova ou rejeita. Ao aprovar, o saldo é debitado (nunca na solicitação). Cada item pode opcionalmente ter:
 - **Limite diário** (`dailyLimit`) — quantas vezes por dia operacional este item pode ser resgatado (pedidos rejeitados não contam para o limite).
-- **Tempo de tela concedido** (`screenTimeMinutes`) — ao aprovar, soma automaticamente esses minutos no game timer do dia (mesmo mecanismo dos botões +5/-5 min do adulto).
 
 A loja não oferece recompensas de tempo de tela. Itens antigos ficam fora do catálogo; pedidos pendentes podem ser encerrados sem desconto. O histórico é preservado.
 
@@ -69,3 +68,5 @@ Ver `docs/ESTADO_ATUAL.md` para o retrato atual e `docs/FLUTTER_MIGRATION_AUDIT.
 ## Comunicação V2
 
 A V2 já inclui estado de leitura por usuário, badge de mensagens não lidas e pedidos rápidos da criança no Chat. O adulto pode aprovar/recusar pedidos no próprio Chat; pedidos de tempo extra aplicam os minutos ao game timer quando aprovados. A criança pode escolher a duração do pedido de tempo extra e incluir uma observação opcional.
+
+A API da loja não aceita mais o campo `screenTimeMinutes`. O campo BSON legado permanece somente para identificar registros históricos retirados, sem gerar novos minutos ou débitos. O cronômetro familiar não depende da conclusão de tarefas.

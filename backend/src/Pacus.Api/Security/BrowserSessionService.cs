@@ -106,8 +106,8 @@ public sealed class BrowserSessionService(MongoDbContext mongo, IUserRepository 
 
         // Slide only near expiry to avoid a write on every poll; never beyond
         // the absolute lifetime. A deleted session is never recreated here.
-        var expiration = session["expiresAt"].ToUniversalTime();
-        var absolute = session["absoluteExpiry"].ToUniversalTime();
+        var expiration = session["expiresAt"].AsBsonDateTime.ToUniversalTime();
+        var absolute = session["absoluteExpiry"].AsBsonDateTime.ToUniversalTime();
         if (expiration - now < IdleLifetime - TimeSpan.FromDays(1))
         {
             var next = now + IdleLifetime;

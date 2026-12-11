@@ -164,7 +164,7 @@ class PacusApi {
       throw const ApiException('A sessão mudou. Entre novamente.');
     }
     final headers = <String, String>{
-      if (body != null) 'Content-Type': 'application/json',
+      if (method != 'GET' || body != null) 'Content-Type': 'application/json',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
     };
     final uri = Uri.parse('$baseUrl$path');
@@ -197,7 +197,8 @@ class PacusApi {
   Future<http.Response> _getResponse(Uri uri, Map<String, String> headers,
       String? token, String path) async {
     final safe = path == '/chat/unread-count' || path == '/store/redemptions/pending' ||
-        path == '/points/balance' || path == '/chat/messages';
+        path == '/points' || path == '/store/items' || path == '/store/items/all' ||
+        path == '/chat/messages';
     if (!safe) return _client.get(uri, headers: headers).timeout(const Duration(seconds: 45));
     final key = '${token ?? ''}|$path';
     final existing = _inflightGets[key];

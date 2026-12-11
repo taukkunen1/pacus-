@@ -185,4 +185,67 @@ void main() {
     expect(projected.gameTimerMinutes, 45);
     api.dispose();
   });
+
+  test('cache persiste rotina confirmada e atualiza apos marcacao', () async {
+    final day = DateTime.now().toIso8601String().split('T').first;
+    SharedPreferences.setMockInitialValues({
+      'pacus.auth.token': 'token-cache',
+      'pacus.auth.userId': 'u1',
+      'pacus.auth.role': 'Child',
+    });
+    var calls = 0;
+    final api = PacusApi(client: MockClient((request) async {
+      calls++;
+      return http.Response(jsonEncode({
+        'id': 'r1', 'familyId': 'f1', 'date': day,
+        'tasks': [{'id': 't1', 'title': 'Banho',
+          'status': request.method == 'POST' ? 'done' : 'pending',
+          'skipReasonNote': 'private note'}],
+      }), 200);
+    }));
+    final session = (await api.restoreSession())!;
+    expect(await api.readCachedToday(session), isNull);
+    await api.getTodayForHome(expectedToken: session.token);
+    final otherApi = PacusApi(client: MockClient((_) async {
+      fail('Cache nao deve acessar rede');
+    }));
+    expect((await otherApi.readCachedToday(session))!.doneTasks, 0);
+    await api.completeTask('t1', expectedToken: session.token);
+    expect((await otherApi.readCachedToday(session))!.doneTasks, 1);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('pacus.today.cache.v1')!;
+    expect(raw, isNot(contains('private note')));
+    expect(raw, isNot(contains('token-cache')));
+    expect(calls, 2);
+    await api.logout();
+    expect(await otherApi.readCachedToday(session), isNull);
+    expect(prefs.containsKey('pacus.today.cache.v1'), isFalse);
+    api.dispose();
+    otherApi.dispose();
+  });
+
+  test('cache rejeita outra conta, dia anterior e JSON invalido', () async {
+    final day = DateTime.now().toIso8601String().split('T').first;
+    SharedPreferences.setMockInitialValues({
+      'pacus.auth.token': 'token',
+      'pacus.auth.userId': 'u1',
+      'pacus.auth.role': 'Adult',
+      'pacus.today.cache.v1': jsonEncode({
+        'userId': 'u2', 'role': 'Adult', 'day': day,
+        'routine': {'id': 'r1', 'date': day, 'tasks': []},
+      }),
+    });
+    final api = PacusApi();
+    final session = (await api.restoreSession())!;
+    expect(await api.readCachedToday(session), isNull);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pacus.today.cache.v1', jsonEncode({
+      'userId': 'u1', 'role': 'Adult', 'day': '2000-01-01',
+      'routine': {'id': 'r1', 'date': '2000-01-01', 'tasks': []},
+    }));
+    expect(await api.readCachedToday(session), isNull);
+    await prefs.setString('pacus.today.cache.v1', 'invalid');
+    expect(await api.readCachedToday(session), isNull);
+    api.dispose();
+  });
 }

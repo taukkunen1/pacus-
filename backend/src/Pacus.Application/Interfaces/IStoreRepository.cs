@@ -12,6 +12,7 @@ public interface IStoreRepository
     Task<Redemption?> GetRedemptionByIdAsync(ObjectId id);
     Task<Redemption> CreateRedemptionAsync(Redemption redemption);
     Task UpdateRedemptionAsync(Redemption redemption);
+    Task<Redemption> ReviewAsync(ObjectId familyId, ObjectId redemptionId, ObjectId actorId, bool approve, string date);
 
     // Resgates deste item feitos desde `sinceUtc` (janela ampla o bastante para cobrir
     // qualquer fuso) -- StoreService filtra depois pelo dia operacional exato da familia,

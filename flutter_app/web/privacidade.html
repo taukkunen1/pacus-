@@ -5,7 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Política de Privacidade — Pacus</title>
 <style>
-  .legal-doc { max-width: 720px; margin: 0 auto; padding: 24px 20px 72px; line-height: 1.65; }
+  :root { color-scheme: light dark; }
+  @font-face { font-family: Nunito; src: url('./assets/assets/fonts/Nunito-Variable.ttf') format('truetype'); font-weight: 200 1000; font-display: swap; }
+  body { margin: 0; background: #F1F7F3; color: #203B3A; font-family: Nunito, system-ui, sans-serif; }
+  .legal-doc { background: #F9FCFA; border-radius: 26px; max-width: 720px; margin: 0 auto; padding: 24px 20px 72px; line-height: 1.65; }
   .legal-doc h1 { margin-top: 0; font-size: 1.6rem; }
   .legal-doc h2 { margin-top: 2em; font-size: 1.15rem; }
   .legal-doc p { margin: 0.9em 0; }
@@ -14,6 +17,12 @@
   .legal-doc blockquote { margin: 1.2em 0; padding: 0.7em 1em; border-left: 3px solid currentColor; opacity: 0.75; font-size: 0.92em; }
   .legal-doc a { color: inherit; text-decoration: underline; }
   .legal-back { display: inline-block; margin-bottom: 20px; text-decoration: none; opacity: 0.8; }
+  .legal-back { padding: 12px 16px; border-radius: 24px; background: #DBF5E9; color: #164A41; opacity: 1; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #101F25; color: #E8F4F1; }
+    .legal-doc { background: #1B3338; }
+    .legal-back { background: #224F49; color: #D5FAF0; }
+  }
 </style>
 </head>
 <body>
@@ -31,7 +40,7 @@
 <ul>
 <li><strong>Contato para assuntos de privacidade e exercício de direitos LGPD:</strong> 🔲 <em>(e-mail de contato a definir)</em></li>
 </ul>
-<p>Esta política se aplica a todos os usuários do PACUS — adultos responsáveis e membros cujas contas são criadas por eles — e descreve quais dados coletamos, por quê, por quanto tempo guardamos, com quem compartilhamos (ninguém, hoje) e quais direitos você tem sobre eles.</p>
+<p>Esta política se aplica a todos os usuários do PACUS — adultos responsáveis e membros cujas contas são criadas por eles — e descreve quais dados coletamos, por quê, por quanto tempo guardamos, quais prestadores de infraestrutura processam dados e quais direitos você tem sobre eles.</p>
 <h2>2. Como uma conta é criada</h2>
 <p>O PACUS funciona em núcleos familiares. Um adulto cria a conta da família (via cadastro inicial) e, dentro dela, cria o perfil de um ou mais membros. <strong>O membro não se cadastra sozinho</strong> — o perfil dele é criado e controlado pelo adulto responsável, que autentica com e-mail e senha; o membro acessa com um PIN numérico de 4 dígitos definido pelo adulto.</p>
 <h2>3. Quais dados coletamos e por quê</h2>
@@ -59,9 +68,11 @@
 <p><em>Finalidade:</em> responsabilização (saber quem fez o quê) e prevenção a fraude/abuso.</p>
 <p><em>Base legal:</em> legítimo interesse (art. 7º, IX), equilibrado com a minimização de dados — ver seção 6 sobre como tratamos esses registros quando você exclui sua conta.</p>
 <h3>3.4 O que <strong>não</strong> coletamos</h3>
-<p>Não coletamos dados sensíveis na forma do art. 5º, II da LGPD (origem racial ou étnica, convicção religiosa, opinião política, dado de saúde, biometria, orientação sexual, etc.). Não usamos cookies de rastreamento publicitário nem compartilhamos dados com redes de anúncio.</p>
+<p>Não solicitamos dados sensíveis no cadastro. Mensagens, imagens e textos livres podem conter dados sensíveis inseridos pelos usuários; evite incluir informações desnecessárias, especialmente dados de saúde. Não usamos cookies de rastreamento publicitário nem compartilhamos dados com redes de anúncio.</p>
+<h3>3.4 Armazenamento no aparelho</h3>
+<p>No aparelho, o PACUS guarda a sessão de acesso, uma versão limitada da rotina do dia e, quando utilizados, rascunhos de tarefas até sua confirmação. Os rascunhos são vinculados ao perfil e ao dia e não registram pontos no servidor até o envio. Ao sair da conta, esses dados locais são removidos pelo aplicativo. Em dispositivos compartilhados, encerre a sessão; não confie apenas em fechar a aba. Prévia de histórico, loja e personagem é mantida temporariamente em memória, não em armazenamento persistente.</p>
 <h2>4. Com quem compartilhamos seus dados</h2>
-<p>Hoje, <strong>não compartilhamos dados com nenhum terceiro</strong> para fins comerciais ou de marketing. Os dados ficam armazenados em nossa infraestrutura de hospedagem (banco de dados MongoDB Atlas e servidor de aplicação), que atua estritamente como operador técnico — ou seja, processa os dados por nossa conta, sob nossas instruções, e não os usa para fins próprios.</p>
+<p>Hoje, <strong>não compartilhamos dados com nenhum terceiro</strong> para fins comerciais ou de marketing. Os dados ficam armazenados em nossa infraestrutura de hospedagem (banco de dados MongoDB Atlas e servidor de aplicação Fly.io, com frontend hospedado no GitHub Pages), que atua estritamente como operador técnico — ou seja, processa os dados por nossa conta, sob nossas instruções, e não os usa para fins próprios.</p>
 <p>🔲 <em>Se no futuro passarmos a usar outros serviços de terceiros (ex. envio de e-mail, análise de erros/crash reporting), esta seção deve ser atualizada para listá-los.</em></p>
 <h2>5. Por quanto tempo guardamos seus dados</h2>
 <p>Os dados de uso (tarefas, histórico, pontos, resgates, crescimento do PACUS) são mantidos enquanto sua conta estiver ativa, para preservar o histórico da família. Os logs de auditoria seguem uma regra própria — veja a seção 6.</p>
@@ -79,7 +90,7 @@
 <li><strong>Portabilidade</strong> — baixar uma cópia de todos os dados da sua família em formato legível (JSON), direto no app (área de configurações do adulto) ou pedindo pelo e-mail de contato.</li>
 <li><strong>Correção</strong> — pedir a correção de dados incompletos, inexatos ou desatualizados.</li>
 <li><strong>Eliminação</strong> — excluir sua conta e os dados associados a qualquer momento (ver seção 6).</li>
-<li><strong>Informação sobre compartilhamento</strong> — saber com quem compartilhamos seus dados (ver seção 4 — hoje, ninguém).</li>
+<li><strong>Informação sobre compartilhamento</strong> — saber com quem compartilhamos seus dados (ver seção 4).</li>
 <li><strong>Revogação do consentimento</strong> — quando o tratamento depender de consentimento, você pode revogá-lo a qualquer momento.</li>
 </ul>
 <p>Para exercer qualquer um desses direitos, entre em contato pelo e-mail informado na seção 1.</p>

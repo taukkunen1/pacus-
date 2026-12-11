@@ -31,12 +31,17 @@ class _StoreScreenState extends State<StoreScreen> {
     if (!mounted) return;
     setState(() => loading = true);
     try {
-      final points = await widget.api.getMap('/points');
+      // Independent reads share a single round-trip window.
+      final results = await Future.wait<dynamic>([
+        widget.api.getMap('/points'),
+        widget.api.getList(widget.session.isAdult ? '/store/items/all' : '/store/items'),
+        if (widget.session.isAdult) widget.api.getList('/store/redemptions/pending'),
+      ]);
       if (!mounted) return;
+      final points = results[0] as Map<String, dynamic>;
+      final rawItems = results[1] as List<dynamic>;
+      final rawPending = widget.session.isAdult ? results[2] as List<dynamic> : <dynamic>[];
       widget.onBalanceChanged(points);
-      final rawItems = await widget.api.getList(widget.session.isAdult ? '/store/items/all' : '/store/items');
-      final rawPending = widget.session.isAdult ? await widget.api.getList('/store/redemptions/pending') : <dynamic>[];
-      if (!mounted) return;
       final pendingItems = rawPending.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       widget.onPendingChanged?.call(pendingItems.length);
       setState(() {

@@ -13,7 +13,6 @@ public class StoreService : IStoreService
     private readonly IStoreRepository _storeRepository;
     private readonly IPointsService _pointsService;
     private readonly IAuditLogRepository _auditLogRepository;
-    private readonly IDailyRoutineService _dailyRoutineService;
     private readonly IFamilyTimezoneService _familyTimezoneService;
 
     public StoreService(
@@ -26,8 +25,16 @@ public class StoreService : IStoreService
         _storeRepository = storeRepository;
         _pointsService = pointsService;
         _auditLogRepository = auditLogRepository;
-        _dailyRoutineService = dailyRoutineService;
         _familyTimezoneService = familyTimezoneService;
+    }
+
+    public static bool IsScreenReward(string? category, int? minutes) =>
+        minutes.HasValue || string.Equals(category?.Trim(), "screen_time", StringComparison.OrdinalIgnoreCase);
+
+    private static void EnsureNoScreenReward(string? category, int? minutes)
+    {
+        if (IsScreenReward(category, minutes))
+            throw new ValidationException("Tempo de tela é um combinado familiar, não uma recompensa em pontos.");
     }
 
     public async Task<StoreItem> CreateItemAsync(ObjectId familyId, ObjectId createdBy, CreateStoreItemRequest request)
@@ -35,8 +42,7 @@ public class StoreService : IStoreService
         if (request.DailyLimit is not null && request.DailyLimit <= 0)
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
-        if (request.ScreenTimeMinutes is int screenMinutes && (screenMinutes < 1 || screenMinutes > 60))
-            throw new ValidationException("A recompensa de tempo de tela deve ser de 1 a 60 minutos por item.");
+        EnsureNoScreenReward(request.Category, request.ScreenTimeMinutes);
 
         var item = new StoreItem
         {
@@ -68,8 +74,7 @@ public class StoreService : IStoreService
         if (request.DailyLimit is not null && request.DailyLimit <= 0)
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
-        if (request.ScreenTimeMinutes is int screenMinutes && (screenMinutes < 1 || screenMinutes > 60))
-            throw new ValidationException("A recompensa de tempo de tela deve ser de 1 a 60 minutos por item.");
+        EnsureNoScreenReward(request.Category, request.ScreenTimeMinutes);
 
         item.Title = request.Title;
         item.Description = request.Description;
@@ -90,6 +95,7 @@ public class StoreService : IStoreService
     public async Task<StoreItem> SetItemActiveAsync(ObjectId familyId, string itemId, bool active)
     {
         var item = await GetOwnedItemAsync(familyId, itemId);
+        if (active) EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
         item.Active = active;
         item.UpdatedAt = DateTime.UtcNow;
         await _storeRepository.UpdateItemAsync(item);
@@ -114,18 +120,13 @@ public class StoreService : IStoreService
         if (item is null || item.FamilyId != familyId || !item.Active)
             throw new NotFoundException("Item da loja nao encontrado ou indisponivel.");
 
+        EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
+
         if (item.Stock is not null && item.Stock <= 0)
             throw new ValidationException("Item sem estoque disponivel.");
 
         if (item.DailyLimit is not null)
             await EnsureDailyLimitNotReachedAsync(familyId, item);
-
-        if (item.ScreenTimeMinutes is int screenMinutes)
-        {
-            if (screenMinutes < 1 || screenMinutes > 60)
-                throw new ValidationException("A recompensa de tempo de tela deve ser de 1 a 60 minutos por item.");
-            await EnsureDailyScreenTimeLimitNotReachedAsync(familyId, screenMinutes);
-        }
 
         var redemption = new Redemption
         {
@@ -163,44 +164,6 @@ public class StoreService : IStoreService
                 $"Limite diario deste item ja atingido ({item.DailyLimit}x por dia). Tente novamente amanha.");
     }
 
-    // Soma recompensas pendentes e aprovadas de todos os itens de tela no dia operacional.
-    private async Task EnsureDailyScreenTimeLimitNotReachedAsync(
-        ObjectId familyId, int requestedMinutes, ObjectId? excludeRedemptionId = null,
-        bool includePending = true)
-    {
-        var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
-        var today = TimezoneHelper.GetOperationalDate(timezone);
-        var recent = await _storeRepository.GetRedemptionsSinceAsync(
-            familyId, DateTime.UtcNow.AddDays(-2));
-        var usedToday = 0;
-
-        foreach (var redemption in recent)
-        {
-            if ((excludeRedemptionId.HasValue && redemption.Id == excludeRedemptionId.Value)
-                || redemption.Status == RedemptionStatus.Rejected
-                || (!includePending && redemption.Status != RedemptionStatus.Approved))
-                continue;
-
-            var relevantAt = redemption.Status == RedemptionStatus.Approved
-                ? redemption.ReviewedAt ?? redemption.RequestedAt
-                : redemption.RequestedAt;
-            if (TimezoneHelper.GetOperationalDate(timezone, relevantAt) != today)
-                continue;
-
-            var minutes = redemption.ScreenTimeMinutes;
-            if (minutes is null)
-            {
-                var oldItem = await _storeRepository.GetItemByIdAsync(redemption.StoreItemId);
-                minutes = oldItem?.ScreenTimeMinutes;
-            }
-            usedToday += minutes ?? 0;
-        }
-
-        if (usedToday + requestedMinutes > 60)
-            throw new ValidationException(
-                "O limite de tempo de tela extra é de 60 minutos por dia.");
-    }
-
     public async Task<Redemption> ApproveRedemptionAsync(ObjectId familyId, string redemptionId, ObjectId reviewedBy)
     {
         var redemption = await GetOwnedPendingRedemptionAsync(familyId, redemptionId);
@@ -210,29 +173,8 @@ public class StoreService : IStoreService
             throw new ValidationException("Saldo de Pacus Points insuficiente para aprovar este resgate.");
 
         var item = await _storeRepository.GetItemByIdAsync(redemption.StoreItemId);
-        var grantedScreenTimeMinutes = redemption.ScreenTimeMinutes ?? item?.ScreenTimeMinutes;
-        if (grantedScreenTimeMinutes is int configuredMinutes
-            && (configuredMinutes < 1 || configuredMinutes > 60))
-        {
-            throw new ValidationException(
-                "Este item antigo ultrapassa o limite de 60 minutos por resgate. Edite o item antes de aprovar.");
-        }
-
+        EnsureNoScreenReward(item?.Category, redemption.ScreenTimeMinutes ?? item?.ScreenTimeMinutes);
         var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
-        if (grantedScreenTimeMinutes is int minutesToGrant)
-        {
-            await EnsureDailyScreenTimeLimitNotReachedAsync(
-                familyId, minutesToGrant, redemption.Id, includePending: false);
-        }
-
-        // Se o item concede tempo de tela, garante que a rotina de hoje existe ANTES de
-        // debitar qualquer ponto — AdjustGameTimerAsync exige uma rotina em aberto e nao a
-        // cria sozinho. Fazer isso primeiro evita o cenario de aprovar o resgate (debitar
-        // pontos, marcar Approved) e so depois descobrir que o timer nao pode ser ajustado.
-        if (grantedScreenTimeMinutes is not null)
-        {
-            await _dailyRoutineService.GetOrCreateTodayAsync(familyId, timezone);
-        }
 
         // Debita o saldo — gera a transacao ANTES de marcar aprovado, para que uma falha aqui
         // nao deixe a redemption "aprovada" sem o correspondente registro auditavel de gasto.
@@ -254,14 +196,6 @@ public class StoreService : IStoreService
         redemption.ReviewedAt = DateTime.UtcNow;
         await _storeRepository.UpdateRedemptionAsync(redemption);
 
-        // Concede o tempo de tela comprado -- soma direto no game timer do dia (mesmo
-        // mecanismo dos botoes +5/-5 min do adulto). actorRole "adult" porque aprovar
-        // resgate ja e uma acao restrita a adulto (RequireRole no controller).
-        if (grantedScreenTimeMinutes is int screenTimeMinutes)
-        {
-            await _dailyRoutineService.AdjustGameTimerAsync(familyId, screenTimeMinutes, reviewedBy, "adult");
-        }
-
         // Baixa de estoque para itens finitos (ex. o Hot Wheels tem 1 unidade).
         if (item is not null && item.Stock is not null)
         {
@@ -274,10 +208,6 @@ public class StoreService : IStoreService
         // Log de auditoria (checklist de seguranca, item A5) — aprovar resgate e uma
         // acao administrativa sensivel (debita pontos da familia), registrada separada
         // do dado em si.
-        var screenTimeNote = grantedScreenTimeMinutes is int grantedMinutes
-            ? $", +{grantedMinutes}min de tempo de tela"
-            : string.Empty;
-
         await _auditLogRepository.CreateAsync(new AuditLog
         {
             Id = ObjectId.GenerateNewId(),
@@ -285,7 +215,7 @@ public class StoreService : IStoreService
             Action = "redemption.approved",
             EntityType = "Redemption",
             EntityId = redemption.Id.ToString(),
-            Details = $"Resgate aprovado: {redemption.ItemTitle} ({redemption.Cost} pontos{screenTimeNote})",
+            Details = $"Resgate aprovado: {redemption.ItemTitle} ({redemption.Cost} pontos)",
             ActorId = reviewedBy,
             ActorRole = UserRole.Adult,
             CreatedAt = DateTime.UtcNow,

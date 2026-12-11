@@ -88,6 +88,26 @@ public class StoreHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
     }
 
     [Fact]
+    public async Task CreateItem_RejectsRetiredRewardFieldsAndCategory()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await LoginAdultAsync(client, family);
+        var retiredField = await client.PostAsJsonAsync("/api/v1/store/items",
+            new { title = "Antigo", cost = 10, category = "activity", screenTimeMinutes = 30 });
+        Assert.Equal(HttpStatusCode.BadRequest, retiredField.StatusCode);
+        var retiredCategory = await client.PostAsJsonAsync("/api/v1/store/items",
+            new { title = "Antigo", cost = 10, category = "screen_time" });
+        Assert.Equal(HttpStatusCode.BadRequest, retiredCategory.StatusCode);
+        var normal = await client.PostAsJsonAsync("/api/v1/store/items",
+            new { title = "Passeio", cost = 10, category = "activity" });
+        Assert.Equal(HttpStatusCode.Created, normal.StatusCode);
+        var result = await normal.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(result.TryGetProperty("screenTimeMinutes", out _));
+    }
+
+    [Fact]
     public async Task CreateItem_ShouldBeForbiddenForChild()
     {
         using var factory = new PacusApiFactory(_mongo.ConnectionString);

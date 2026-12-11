@@ -330,6 +330,14 @@ public class FakePointTransactionRepository
 {
     public readonly List<PointTransaction> Transactions = new();
 
+    public Task<int> GetTaskRewardAsync(ObjectId familyId, string taskId) =>
+        Task.FromResult(Transactions.Where(t => t.FamilyId == familyId && t.TaskId == taskId &&
+            (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal)).Sum(t => t.Points));
+
+    // Water reconciliation is exercised against the real Mongo integration fixture.
+    public Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, UserRole role,
+        string date, int goalMl, int rewardPoints) => throw new NotSupportedException();
+
     public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
     {
         var current = await GetBalanceAsync(familyId);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -96,6 +97,92 @@ void main() {
     }
 
     expect(await api.restoreSession(), isNull);
+    api.dispose();
+  });
+
+  test('conclusao usa resposta sem GET adicional', () async {
+    final methods = <String>[];
+    final api = PacusApi(client: MockClient((request) async {
+      methods.add(request.method);
+      return http.Response(jsonEncode({'id': 'r1',
+        'tasks': [{'id': 't1', 'status': 'done'}]}), 200);
+    }));
+    final result = await api.completeTask('t1');
+    expect(result.doneTasks, 1);
+    expect(methods, ['POST']);
+    api.dispose();
+  });
+
+  test('conflito 409 e repetido, falha 503 nao e repetida', () async {
+    var calls = 0;
+    final api = PacusApi(client: MockClient((request) async {
+      calls++;
+      return http.Response('{}', calls == 1 ? 409 : 503);
+    }));
+    await expectLater(api.completeTask('t1'),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 503)));
+    expect(calls, 2);
+    api.dispose();
+  });
+
+  test('opcao usa resposta e respeita sessao original', () async {
+    SharedPreferences.setMockInitialValues({'pacus.auth.token': 'current'});
+    var calls = 0;
+    final api = PacusApi(client: MockClient((request) async {
+      calls++;
+      expect(request.method, 'PUT');
+      expect(jsonDecode(request.body), {'selectedOption': 'A'});
+      return http.Response(jsonEncode({'id': 'r1',
+        'tasks': [{'id': 't1', 'selectedOption': 'A'}]}), 200);
+    }));
+    await expectLater(api.selectTaskOption('t1', 'A', expectedToken: 'old'),
+        throwsA(isA<ApiException>()));
+    expect(calls, 0);
+    final result = await api.selectTaskOption('t1', 'A', expectedToken: 'current');
+    expect(result.tasks.single.selectedOption, 'A');
+    expect(calls, 1);
+    api.dispose();
+  });
+
+  test('fila serializa acoes e continua apos falha', () async {
+    final api = PacusApi();
+    final gate = Completer<void>();
+    final events = <String>[];
+    final first = api.runRoutineAction(() async {
+      events.add('first');
+      await gate.future;
+      throw StateError('test');
+    });
+    final second = api.runRoutineAction(() async {
+      events.add('second');
+      return 2;
+    });
+    final failed = expectLater(first, throwsStateError);
+    await Future<void>.delayed(Duration.zero);
+    expect(events, ['first']);
+    gate.complete();
+    await failed;
+    expect(await second, 2);
+    expect(events, ['first', 'second']);
+    api.dispose();
+  });
+
+  test('projecao local conserva rotina e campos da tarefa', () async {
+    final api = PacusApi(client: MockClient((_) async => http.Response(jsonEncode({
+      'id': 'r1', 'gameTimerMinutes': 45,
+      'tasks': [{'id': 't1', 'status': 'pending', 'points': 3,
+        'options': ['A', 'B'], 'selectedOption': 'A', 'supportSteps': ['passo']}],
+    }), 200)));
+    final original = await api.getToday();
+    final task = original.tasks.single.withLocalSelection(done: true, option: 'B');
+    final projected = original.withTasks([task]);
+    expect(original.doneTasks, 0);
+    expect(original.tasks.single.selectedOption, 'A');
+    expect(projected.doneTasks, 1);
+    expect(task.selectedOption, 'B');
+    expect(task.points, 3);
+    expect(task.supportSteps, ['passo']);
+    expect(projected.gameTimerMinutes, 45);
     api.dispose();
   });
 }

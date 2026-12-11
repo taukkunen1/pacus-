@@ -384,6 +384,23 @@ public sealed class PointsHttpIntegrationTests
         Assert.Contains("teste de auditoria", log.Details);
     }
 
+    [Fact]
+    public async Task ConcurrentIdenticalAbsoluteAdjustments_DoNotDuplicatePoints()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        await LoginAdultAsync(client, family);
+        var results = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
+            client.PostAsJsonAsync("/api/v1/points/adjust", new { balance = 42, reason = "teste" })));
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        var balance = await client.GetFromJsonAsync<JsonElement>("/api/v1/points");
+        Assert.Equal(42, balance.GetProperty("balance").GetInt32());
+        var db = new MongoClient(_mongo.ConnectionString).GetDatabase(factory.DatabaseName);
+        Assert.Equal(1L, await db.GetCollection<Pacus.Domain.Entities.PointTransaction>("point_transactions")
+            .CountDocumentsAsync(t => t.SourceType == "adjustment"));
+    }
+
     private async Task LoginChildAsync(
         HttpClient client,
         TestFamily family)

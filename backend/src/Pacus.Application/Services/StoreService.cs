@@ -11,19 +11,13 @@ namespace Pacus.Application.Services;
 public class StoreService : IStoreService
 {
     private readonly IStoreRepository _storeRepository;
-    private readonly IPointsService _pointsService;
-    private readonly IAuditLogRepository _auditLogRepository;
     private readonly IFamilyTimezoneService _familyTimezoneService;
 
     public StoreService(
         IStoreRepository storeRepository,
-        IPointsService pointsService,
-        IAuditLogRepository auditLogRepository,
         IFamilyTimezoneService familyTimezoneService)
     {
         _storeRepository = storeRepository;
-        _pointsService = pointsService;
-        _auditLogRepository = auditLogRepository;
         _familyTimezoneService = familyTimezoneService;
     }
 
@@ -51,6 +45,8 @@ public class StoreService : IStoreService
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
         EnsureAvailableCategory(request.Category);
+        if (request.Cost < 0 || request.Stock is < 0)
+            throw new ValidationException("Custo e estoque não podem ser negativos.");
 
         var item = new StoreItem
         {
@@ -84,6 +80,8 @@ public class StoreService : IStoreService
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
 
         EnsureAvailableCategory(request.Category);
+        if (request.Cost < 0 || request.Stock is < 0)
+            throw new ValidationException("Custo e estoque não podem ser negativos.");
 
         item.Title = request.Title;
         item.Description = request.Description;
@@ -171,108 +169,19 @@ public class StoreService : IStoreService
                 $"Limite diario deste item ja atingido ({item.DailyLimit}x por dia). Tente novamente amanha.");
     }
 
-    public async Task<Redemption> ApproveRedemptionAsync(ObjectId familyId, string redemptionId, ObjectId reviewedBy)
-    {
-        var redemption = await GetOwnedPendingRedemptionAsync(familyId, redemptionId);
+    public Task<Redemption> ApproveRedemptionAsync(ObjectId familyId, string redemptionId, ObjectId reviewedBy) =>
+        ReviewAsync(familyId, redemptionId, reviewedBy, true);
 
-        var balance = await _pointsService.GetBalanceAsync(familyId);
-        if (balance < redemption.Cost)
-            throw new ValidationException("Saldo de Pacus Points insuficiente para aprovar este resgate.");
+    public Task<Redemption> RejectRedemptionAsync(ObjectId familyId, string redemptionId, ObjectId reviewedBy) =>
+        ReviewAsync(familyId, redemptionId, reviewedBy, false);
 
-        var item = await _storeRepository.GetItemByIdAsync(redemption.StoreItemId);
-        if (item is null || item.FamilyId != familyId)
-            throw new ValidationException("Item antigo indisponível. Encerre o pedido sem descontar pontos.");
-        EnsureAvailable(item);
-        if (redemption.LegacyScreenTimeMinutes.HasValue)
-            throw new ValidationException("Pedido antigo indisponível. Encerre sem desconto de pontos.");
-        var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
-
-        // Debita o saldo — gera a transacao ANTES de marcar aprovado, para que uma falha aqui
-        // nao deixe a redemption "aprovada" sem o correspondente registro auditavel de gasto.
-        var today = TimezoneHelper.GetOperationalDate(timezone);
-        await _pointsService.RecordAsync(
-            familyId,
-            dailyRoutineId: null,
-            today,
-            redemption.Id.ToString(),
-            redemption.ItemTitle,
-            PointTransactionType.Redemption,
-            -redemption.Cost,
-            reviewedBy,
-            UserRole.Adult,
-            reason: $"Resgate: {redemption.ItemTitle}");
-
-        redemption.Status = RedemptionStatus.Approved;
-        redemption.ReviewedBy = reviewedBy;
-        redemption.ReviewedAt = DateTime.UtcNow;
-        await _storeRepository.UpdateRedemptionAsync(redemption);
-
-        // Baixa de estoque para itens finitos (ex. o Hot Wheels tem 1 unidade).
-        if (item.Stock is not null)
-        {
-            item.Stock -= 1;
-            if (item.Stock <= 0) item.Active = false;
-            item.UpdatedAt = DateTime.UtcNow;
-            await _storeRepository.UpdateItemAsync(item);
-        }
-
-        // Log de auditoria (checklist de seguranca, item A5) — aprovar resgate e uma
-        // acao administrativa sensivel (debita pontos da familia), registrada separada
-        // do dado em si.
-        await _auditLogRepository.CreateAsync(new AuditLog
-        {
-            Id = ObjectId.GenerateNewId(),
-            FamilyId = familyId,
-            Action = "redemption.approved",
-            EntityType = "Redemption",
-            EntityId = redemption.Id.ToString(),
-            Details = $"Resgate aprovado: {redemption.ItemTitle} ({redemption.Cost} pontos)",
-            ActorId = reviewedBy,
-            ActorRole = UserRole.Adult,
-            CreatedAt = DateTime.UtcNow,
-        });
-
-        return redemption;
-    }
-
-    public async Task<Redemption> RejectRedemptionAsync(ObjectId familyId, string redemptionId, ObjectId reviewedBy)
-    {
-        var redemption = await GetOwnedPendingRedemptionAsync(familyId, redemptionId);
-
-        redemption.Status = RedemptionStatus.Rejected;
-        redemption.ReviewedBy = reviewedBy;
-        redemption.ReviewedAt = DateTime.UtcNow;
-        await _storeRepository.UpdateRedemptionAsync(redemption);
-
-        // Log de auditoria (checklist de seguranca, item A5) — mesma logica do approve.
-        await _auditLogRepository.CreateAsync(new AuditLog
-        {
-            Id = ObjectId.GenerateNewId(),
-            FamilyId = familyId,
-            Action = "redemption.rejected",
-            EntityType = "Redemption",
-            EntityId = redemption.Id.ToString(),
-            Details = $"Resgate rejeitado: {redemption.ItemTitle} ({redemption.Cost} pontos)",
-            ActorId = reviewedBy,
-            ActorRole = UserRole.Adult,
-            CreatedAt = DateTime.UtcNow,
-        });
-
-        return redemption;
-    }
-
-    private async Task<Redemption> GetOwnedPendingRedemptionAsync(ObjectId familyId, string redemptionId)
+    private async Task<Redemption> ReviewAsync(ObjectId familyId, string redemptionId, ObjectId actorId, bool approve)
     {
         if (!ObjectId.TryParse(redemptionId, out var id))
             throw new ValidationException("Id de resgate invalido.");
-
-        var redemption = await _storeRepository.GetRedemptionByIdAsync(id);
-        if (redemption is null || redemption.FamilyId != familyId)
-            throw new NotFoundException("Resgate nao encontrado.");
-
-        if (redemption.Status != RedemptionStatus.Pending)
-            throw new ConflictException("Este resgate ja foi revisado.");
-
-        return redemption;
+        var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
+        return await _storeRepository.ReviewAsync(familyId, id, actorId, approve,
+            TimezoneHelper.GetOperationalDate(timezone));
     }
+
 }

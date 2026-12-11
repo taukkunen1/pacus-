@@ -86,14 +86,15 @@ public class DailyRoutineRepository : IDailyRoutineRepository
         if (!string.IsNullOrEmpty(to))
             filter &= filterBuilder.Lte(r => r.Date, to);
 
-        var totalCount = await _context.DailyRoutines.CountDocumentsAsync(filter);
-        var items = await _context.DailyRoutines.Find(filter)
+        var countTask = _context.DailyRoutines.CountDocumentsAsync(filter);
+        var itemsTask = _context.DailyRoutines.Find(filter)
             .SortByDescending(r => r.Date)
             .Skip((page - 1) * pageSize)
             .Limit(pageSize)
             .ToListAsync();
 
-        return (items, totalCount);
+        await Task.WhenAll(countTask, itemsTask);
+        return (await itemsTask, await countTask);
     }
 
     public async Task<DailyRoutine?> GetLatestOpenAsync(ObjectId userId) =>

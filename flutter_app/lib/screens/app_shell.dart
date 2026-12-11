@@ -33,35 +33,67 @@ class PacusShell extends StatefulWidget {
   State<PacusShell> createState() => _PacusShellState();
 }
 
-class _PacusShellState extends State<PacusShell> {
+class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
   int index = 0;
   int todayPending = 0;
   int storePending = 0;
   int chatUnread = 0;
   bool refreshingBadges = false;
   Timer? badgeTimer;
+  bool _foreground = true;
   @override
   void initState() {
     super.initState();
-    _refreshBadges();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (_foreground) _startBadgePolling();
+  }
+
+  void _startBadgePolling() {
+    badgeTimer?.cancel();
+    unawaited(_refreshBadges());
     badgeTimer = Timer.periodic(
-      const Duration(seconds: 10),
+      const Duration(seconds: 30),
       (_) => _refreshBadges(),
     );
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      _startBadgePolling();
+    } else {
+      badgeTimer?.cancel();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     badgeTimer?.cancel();
     super.dispose();
   }
 
 
   Future<void> _refreshBadges() async {
-    if (refreshingBadges) return;
+    if (!mounted || !_foreground || refreshingBadges) return;
     refreshingBadges = true;
 
     try {
+      // The open chat already reports its read state. Home reports its
+      // routine count; don't fetch the entire routine twice on startup.
+      await Future.wait<void>([
+        if (index != 1) _refreshChatBadge(),
+        if (widget.session.isAdult || index != 0) _refreshOtherBadge(),
+      ]);
+    } finally {
+      refreshingBadges = false;
+    }
+  }
+
+  Future<void> _refreshChatBadge() async {
       try {
         final chat = await widget.api.getMap('/chat/unread-count');
         final unread = (chat['unreadCount'] as num?)?.toInt() ?? 0;
@@ -69,33 +101,32 @@ class _PacusShellState extends State<PacusShell> {
             ? (chat['pendingRequests'] as num?)?.toInt() ?? 0
             : 0;
         final value = unread + pendingRequests;
-        if (mounted && chatUnread != value) {
+        if (mounted && _foreground && index != 1 && chatUnread != value) {
           setState(() => chatUnread = value);
         }
       } catch (_) {
         // Falha do badge de chat nao bloqueia a navegacao.
       }
+  }
 
+  Future<void> _refreshOtherBadge() async {
       try {
         if (widget.session.isAdult) {
           final pending = await widget.api.getList('/store/redemptions/pending');
-          if (mounted && storePending != pending.length) {
+          if (mounted && _foreground && storePending != pending.length) {
             setState(() => storePending = pending.length);
           }
         } else {
           final today = await widget.api.getToday();
           final pending =
               (today.totalTasks - today.doneTasks).clamp(0, 999).toInt();
-          if (mounted && todayPending != pending) {
+          if (mounted && _foreground && index != 0 && todayPending != pending) {
             setState(() => todayPending = pending);
           }
         }
       } catch (_) {
         // Badges operacionais sao informativos e nao bloqueiam o app.
       }
-    } finally {
-      refreshingBadges = false;
-    }
   }
 
   void _selectTab(int value) {

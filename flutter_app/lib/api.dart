@@ -121,6 +121,7 @@ class PacusApi {
     try {
       await _draftTail;
       final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
       if (!_sameDraftSession(prefs, session) ||
           routine.date != _localDate() || routine.id.isEmpty) return [];
       final raw = prefs.getString(_draftKey);
@@ -133,7 +134,9 @@ class PacusApi {
           .map((e) => Map<String, dynamic>.from(e))
           .where((e) => e['taskId'] is String && e['baseStatus'] is String &&
               e['basePoints'] is int &&
-              (e['done'] is bool || e['option'] is String))
+              (e['baseOption'] == null || e['baseOption'] is String) &&
+              ((e['done'] is bool && e['option'] == null) ||
+               (e['done'] == null && e['option'] is String)))
           .toList();
     } catch (_) {
       return [];
@@ -146,6 +149,7 @@ class PacusApi {
     final result = _draftTail.then((_) async {
       try {
         final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
         if (generation != _draftGeneration || !_sameDraftSession(prefs, session) ||
             routine.date != _localDate() || routine.id.isEmpty ||
             drafts.length > 64) return false;
@@ -273,6 +277,7 @@ class PacusApi {
 
   Future<dynamic> request(String path, {String method = 'GET', Object? body, bool authenticated = true, String? expectedToken}) async {
     final prefs = await SharedPreferences.getInstance();
+    if (expectedToken != null) await prefs.reload();
     final token = authenticated ? prefs.getString(_tokenKey) : null;
     if (expectedToken != null && token != expectedToken) {
       throw const ApiException('A sessão mudou. Entre novamente.');
@@ -297,6 +302,7 @@ class PacusApi {
     } finally {
       if (writing) _invalidateReads();
     }
+    if (expectedToken != null) await prefs.reload();
     if (authenticated && prefs.getString(_tokenKey) != token) {
       throw const ApiException('A sessão mudou. Entre novamente.');
     }

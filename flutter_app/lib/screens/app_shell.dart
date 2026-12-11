@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../brand.dart';
 import '../models.dart';
+import '../ui/pacus_theme_menu.dart';
 import 'activity_screen.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
@@ -182,7 +183,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
           _TabSpec('Atividade', Icons.receipt_long_outlined,
               ActivityScreen(api: widget.api)),
         if (widget.session.isAdult)
-          _TabSpec('Config', Icons.settings_outlined,
+          _TabSpec('Configurações', Icons.settings_outlined,
               SettingsScreen(api: widget.api, onLogout: widget.onLogout, themeMode: widget.themeMode, onThemeChanged: widget.onThemeChanged)),
       ];
 
@@ -206,7 +207,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
                       children: [
                         const PacusBrand(showName: false),
                         const SizedBox(height: 10),
-                        _ThemeMenu(
+                        PacusThemeMenu(
                           themeMode: widget.themeMode,
                           onChanged: widget.onThemeChanged,
                         ),
@@ -216,6 +217,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
                   selectedIndex: index,
                   onDestinationSelected: _selectTab,
                   labelType: NavigationRailLabelType.all,
+                  minWidth: 108,
                   destinations: [
                     for (final tab in items)
                       NavigationRailDestination(
@@ -232,20 +234,14 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
         }
 
         return Scaffold(
-          body: Stack(
+          body: Column(
             children: [
-              Positioned.fill(child: items[index].screen),
-              Positioned(
-                top: 8,
-                right: 10,
-                child: SafeArea(
-                  child: _ThemeMenu(
-                    themeMode: widget.themeMode,
-                    onChanged: widget.onThemeChanged,
-                    compact: true,
-                  ),
-                ),
-              ),
+              SafeArea(bottom: false, child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [PacusThemeMenu(themeMode: widget.themeMode,
+                    onChanged: widget.onThemeChanged, compact: true)],
+              )),
+              Expanded(child: items[index].screen),
             ],
           ),
           bottomNavigationBar: NavigationBar(
@@ -283,62 +279,3 @@ class _TabSpec {
   final int badge;
 }
 
-
-class _ThemeMenu extends StatelessWidget {
-  const _ThemeMenu({
-    required this.themeMode,
-    required this.onChanged,
-    this.compact = false,
-  });
-
-  final ThemeMode themeMode;
-  final ValueChanged<ThemeMode> onChanged;
-  final bool compact;
-
-  IconData get _icon => switch (themeMode) {
-        ThemeMode.light => Icons.light_mode_outlined,
-        ThemeMode.dark => Icons.dark_mode_outlined,
-        ThemeMode.system => Icons.brightness_auto_outlined,
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: compact ? scheme.surfaceContainerLow.withValues(alpha: .94) : Colors.transparent,
-      borderRadius: BorderRadius.circular(14),
-      child: PopupMenuButton<ThemeMode>(
-        tooltip: 'Aparência',
-        initialValue: themeMode,
-        onSelected: onChanged,
-        icon: Icon(_icon),
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: ThemeMode.light,
-            child: ListTile(
-              dense: true,
-              leading: Icon(Icons.light_mode_outlined),
-              title: Text('Modo diurno'),
-            ),
-          ),
-          PopupMenuItem(
-            value: ThemeMode.dark,
-            child: ListTile(
-              dense: true,
-              leading: Icon(Icons.dark_mode_outlined),
-              title: Text('Modo noturno'),
-            ),
-          ),
-          PopupMenuItem(
-            value: ThemeMode.system,
-            child: ListTile(
-              dense: true,
-              leading: Icon(Icons.brightness_auto_outlined),
-              title: Text('Seguir dispositivo'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

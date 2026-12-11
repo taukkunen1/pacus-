@@ -56,6 +56,46 @@ public class PointTransactionRepository : IPointTransactionRepository
         });
     }
 
+    public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
+    {
+        using var session = await _context.Database.Client.StartSessionAsync();
+        return await session.WithTransactionAsync(async (handle, ct) =>
+        {
+            var wallet = await _context.Pacus.UpdateOneAsync(handle, p => p.FamilyId == familyId,
+                Builders<Domain.Entities.Pacus>.Update.Inc(p => p.WalletSpendVersion, 1),
+                cancellationToken: ct);
+            if (wallet.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
+            var balance = await _context.PointTransactions.Aggregate(handle)
+                .Match(t => t.FamilyId == familyId)
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) })
+                .FirstOrDefaultAsync(ct);
+            var current = balance?.Total ?? 0;
+            if (target < 0 || target < current)
+                throw new ValidationException("O saldo manual só pode aumentar. Pontos conquistados não podem ser retirados como punição.");
+            var delta = (long)target - current;
+            if (delta > int.MaxValue) throw new ValidationException("Acréscimo de pontos acima do limite.");
+            if (delta == 0) return current;
+            var now = DateTime.UtcNow;
+            var id = ObjectId.GenerateNewId();
+            await _context.PointTransactions.InsertOneAsync(handle, new PointTransaction
+            {
+                Id = id, FamilyId = familyId, Date = date, TaskId = "manual-adjustment",
+                TaskTitle = "Acréscimo manual de saldo", Type = PointTransactionType.Adjustment,
+                SourceType = "adjustment", SourceId = id.ToString(), Points = (int)delta,
+                BalanceAfter = target, ActorId = actorId, ActorRole = UserRole.Adult,
+                CreatedAt = now, Reason = reason ?? "Acréscimo manual de saldo"
+            }, cancellationToken: ct);
+            await _context.AuditLogs.InsertOneAsync(handle, new AuditLog
+            {
+                Id = ObjectId.GenerateNewId(), FamilyId = familyId, Action = "points.manual_adjustment",
+                EntityType = "PointsBalance", EntityId = familyId.ToString(),
+                Details = $"Saldo: {current} -> {target} (delta {delta}, motivo: {reason ?? "nao informado"})",
+                ActorId = actorId, ActorRole = UserRole.Adult, CreatedAt = now
+            }, cancellationToken: ct);
+            return target;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
     public Task<PointTransaction?> GetByIdForFamilyAsync(ObjectId familyId, ObjectId id) =>
         _context.PointTransactions.Find(entry => entry.FamilyId == familyId && entry.Id == id)
             .FirstOrDefaultAsync();

@@ -74,6 +74,8 @@ public class PointsController : ControllerBase
     public async Task<IActionResult> AdjustBalance([FromBody] SetPointsBalanceRequest request)
     {
         var currentBalance = await _pointsService.GetBalanceAsync(_currentUser.FamilyId);
+        if (request.Balance < 0 || request.Balance < currentBalance)
+            return BadRequest(new { error = "O saldo manual só pode aumentar. Pontos conquistados não podem ser retirados como punição." });
         var delta = request.Balance - currentBalance;
 
         if (delta != 0)

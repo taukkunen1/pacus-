@@ -58,6 +58,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         math.max(0, value.totalTasks - value.doneTasks));
   }
   bool loading = true;
+  bool _fromCache = false;
+  bool _refreshing = false;
   String? error;
   bool slowLoading = false;
   Timer? slowLoadTimer;
@@ -101,6 +103,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final key = _dayKey();
     if (key == lastDayKey) return;
     lastDayKey = key;
+    // Never display yesterday's cached tasks as today's routine.
+    if (_fromCache) {
+      setState(() { routine = null; _fromCache = false; loading = true; });
+    }
     _load();
   }
 
@@ -119,11 +125,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _loadNow() async {
     if (!mounted) return;
-    if (mounted && routine == null) {
-      setState(() {
+    final api = widget.api;
+    final session = widget.session;
+    setState(() {
+      _refreshing = true;
+      if (routine == null) {
         loading = true;
         slowLoading = false;
-      });
+      }
+    });
+    if (routine == null) {
+      final cached = await api.readCachedToday(session);
+      if (!mounted) return;
+      if (cached != null) {
+        setState(() { routine = cached; loading = false; _fromCache = true; });
+        _notifyPending();
+      }
     }
 
     slowLoadTimer?.cancel();
@@ -132,13 +149,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final value = await widget.api.getToday();
+      final value = await api.getTodayForHome(expectedToken: session.token);
       if (mounted) {
         routine = value;
         _notifyPending();
         setState(() {
           loading = false;
           slowLoading = false;
+          _fromCache = false;
           error = null;
         });
       }
@@ -147,15 +165,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           loading = false;
           slowLoading = false;
-          error = e.toString();
+          if (e is ApiException && e.statusCode == 401) {
+            routine = null;
+            _fromCache = false;
+          }
+          error = _fromCache ? 'Sem conexão com o servidor. Confira a rotina salva e tente atualizar.' : e.toString();
         });
       }
     } finally {
       slowLoadTimer?.cancel();
+      if (mounted) setState(() => _refreshing = false);
     }
   }
 
   Future<void> _toggleTask(DailyTask task) async {
+    if (_fromCache) return;
     final current = _visibleRoutine;
     if (current == null) return;
     final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
@@ -188,7 +212,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // automatically awarding/reversing points again.
         if (mounted) {
           try {
-            updated = await api.getToday();
+            updated = await api.getTodayForHome(expectedToken: token);
           } catch (_) {}
         }
       }
@@ -244,7 +268,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           method: 'PUT',
           body: rebuilt.map((t) => t.id).toList(),
         );
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -331,7 +355,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       try {
         await widget.api.request('/daily-tasks', method: 'POST', body: payload);
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -358,7 +382,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       try {
         await widget.api.delete('/daily-tasks/${task.id}?permanent=$permanent');
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -368,6 +392,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _selectOption(DailyTask task, String option) async {
+    if (_fromCache) return;
     final current = _visibleRoutine;
     if (current == null) return;
     final latest = current.tasks.where((t) => t.id == task.id && !t.isDeleted);
@@ -440,7 +465,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       try {
         await widget.api.request('/daily-tasks/' + task.id, method: 'PUT', body: payload);
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -466,7 +491,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       try {
         await widget.api.request('/daily-tasks/' + task.id + '/initiative', method: 'PUT', body: {'initiative': value});
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -499,7 +524,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       try {
         await widget.api.request('/daily-tasks/' + task.id + '/skip-reason', method: 'PUT', body: {'reason': value, 'note': null});
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -591,7 +616,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           method: 'PUT',
           body: reordered.map((t) => t.id).toList(),
         );
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -658,7 +683,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         await widget.api.request('/daily-routines/today/evening-plan', method: 'PUT', body: {
           'items': ordered.map((t) => {'taskId': t.id, 'approxLabel': null}).toList(),
         });
-        final updated = await widget.api.getToday();
+        final updated = await widget.api.getTodayForHome(expectedToken: widget.session.token);
         if (mounted) setState(() => routine = updated);
         _notifyPending();
       } catch (e) {
@@ -725,6 +750,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: () => setState(() => error = null), child: const Text('Fechar'))]),
                     const SizedBox(height: 12),
                   ],
+                  if (_fromCache) ...[
+                    MaterialBanner(
+                      leading: const Icon(Icons.cloud_off_outlined),
+                      content: Text(_refreshing
+                          ? 'Rotina salva no aparelho. Conectando ao servidor…'
+                          : 'Rotina salva no aparelho. Atualize para editar.'),
+                      actions: [TextButton(onPressed: _refreshing ? null : _load,
+                          child: const Text('Atualizar'))],
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   if (_pending.isNotEmpty) ...[
                     const LinearProgressIndicator(),
                     const Padding(
@@ -738,24 +774,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _plannedYesterdayCard(),
                   ],
                   const SizedBox(height: 20),
-                  _tasksCard(r),
+                  IgnorePointer(ignoring: _fromCache, child: _tasksCard(r)),
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       OutlinedButton.icon(
-                        onPressed: () => _planDayPeriod(r, 'morning'),
+                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'morning'),
                         icon: const Icon(Icons.wb_sunny_outlined),
                         label: const Text('Planejar minha manhã'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _planDayPeriod(r, 'afternoon'),
+                        onPressed: _fromCache ? null : () => _planDayPeriod(r, 'afternoon'),
                         icon: const Icon(Icons.light_mode_outlined),
                         label: const Text('Planejar minha tarde'),
                       ),
                       OutlinedButton.icon(
-                        onPressed: () => _planEvening(r),
+                        onPressed: _fromCache ? null : () => _planEvening(r),
                         icon: const Icon(Icons.nightlight_outlined),
                         label: const Text('Planejar minha noite'),
                       ),

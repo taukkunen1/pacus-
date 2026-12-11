@@ -82,10 +82,10 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
     refreshingBadges = true;
 
     try {
-      // The open chat already reports its read state. Home reports its
-      // routine count; don't fetch the entire routine twice on startup.
+      // Home reports its routine count; don't fetch the entire routine
+      // twice on startup. Chat badge also tracks pending requests.
       await Future.wait<void>([
-        if (index != 1) _refreshChatBadge(),
+        _refreshChatBadge(),
         if (widget.session.isAdult || index != 0) _refreshOtherBadge(),
       ]);
     } finally {
@@ -101,7 +101,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
             ? (chat['pendingRequests'] as num?)?.toInt() ?? 0
             : 0;
         final value = unread + pendingRequests;
-        if (mounted && _foreground && index != 1 && chatUnread != value) {
+        if (mounted && _foreground && chatUnread != value) {
           setState(() => chatUnread = value);
         }
       } catch (_) {

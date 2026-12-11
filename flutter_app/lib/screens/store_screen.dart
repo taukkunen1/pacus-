@@ -131,6 +131,8 @@ class _StoreScreenState extends State<StoreScreen> {
                 ]),
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(22),
+                  isExpanded: true,
                   initialValue: category,
                   decoration: const InputDecoration(labelText: 'Categoria'),
                   items: const [

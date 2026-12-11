@@ -15,12 +15,12 @@ public class StoreServiceTests
     {
         var storeRepo = new FakeStoreRepository();
         var pointsRepo = new FakePointTransactionRepository();
-        var pointsService = new PointsService(pointsRepo);
         var auditLogRepo = new FakeAuditLogRepository();
 
         var routines = new FakeDailyRoutineRepository();
-        var store = new StoreService(
-            storeRepo, pointsService, auditLogRepo, new FakeFamilyTimezoneService());
+        storeRepo.ReviewPoints = pointsRepo;
+        storeRepo.ReviewAudit = auditLogRepo;
+        var store = new StoreService(storeRepo, new FakeFamilyTimezoneService());
         return (store, storeRepo, pointsRepo, routines);
     }
 

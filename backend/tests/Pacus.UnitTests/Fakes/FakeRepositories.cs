@@ -787,6 +787,13 @@ public class FakeUserRepository : IUserRepository
         return Task.CompletedTask;
     }
 
+    public Task RevokeSessionsAsync(ObjectId id)
+    {
+        var user = Users.FirstOrDefault(u => u.Id == id);
+        if (user is not null) user.SessionVersion = Guid.NewGuid().ToString("N");
+        return Task.CompletedTask;
+    }
+
     public Task<List<User>> GetByFamilyAndRoleAsync(ObjectId familyId, UserRole role) =>
         Task.FromResult(Users.Where(u => u.FamilyId == familyId && u.Role == role).ToList());
 

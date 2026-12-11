@@ -1,5 +1,6 @@
 
 import 'package:flutter/material.dart';
+import '../ui/pacus_theme_menu.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 
@@ -388,15 +389,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
-              child: SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(value: ThemeMode.light, icon: Icon(Icons.light_mode_outlined), label: Text('Diurno')),
-                  ButtonSegment(value: ThemeMode.dark, icon: Icon(Icons.dark_mode_outlined), label: Text('Noturno')),
-                  ButtonSegment(value: ThemeMode.system, icon: Icon(Icons.brightness_auto_outlined), label: Text('Sistema')),
-                ],
-                selected: {widget.themeMode},
-                onSelectionChanged: (values) => widget.onThemeChanged(values.first),
-              ),
+              child: Row(children: [
+                Expanded(child: Text(pacusThemeLabel(widget.themeMode))),
+                PacusThemeMenu(themeMode: widget.themeMode, onChanged: widget.onThemeChanged),
+              ]),
             ),
           ),
           const SizedBox(height: 18),

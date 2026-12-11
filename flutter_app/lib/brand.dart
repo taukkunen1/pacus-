@@ -46,7 +46,7 @@ class PacusBrand extends StatelessWidget {
             'PACUS',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 1.3,
+                  letterSpacing: .9,
                 ),
           ),
         ],

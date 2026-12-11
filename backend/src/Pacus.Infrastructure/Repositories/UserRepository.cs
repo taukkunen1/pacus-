@@ -32,8 +32,14 @@ public class UserRepository : IUserRepository
     {
         var previous = user.SessionVersion;
         user.SessionVersion = Guid.NewGuid().ToString("N");
-        var result = await _context.Users.ReplaceOneAsync(
-            u => u.Id == user.Id && u.SessionVersion == previous, user);
+        var result = await _context.Users.UpdateOneAsync(
+            u => u.Id == user.Id && u.SessionVersion == previous,
+            Builders<User>.Update
+                .Set(u => u.PasswordHash, user.PasswordHash)
+                .Set(u => u.PinHash, user.PinHash)
+                .Set(u => u.RecoveryCodeHash, user.RecoveryCodeHash)
+                .Set(u => u.SessionVersion, user.SessionVersion)
+                .Set(u => u.UpdatedAt, DateTime.UtcNow));
         if (result.MatchedCount == 0)
         {
             user.SessionVersion = previous;

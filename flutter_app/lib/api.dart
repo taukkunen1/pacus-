@@ -256,10 +256,27 @@ class PacusApi {
       _taskMutation('/daily-tasks/$taskId/option', method: 'PUT',
           body: {'selectedOption': option}, expectedToken: expectedToken);
 
+  // Explicit offline reconciliation: never retry a conflict without a fresh
+  // comparison of the server state and another user confirmation.
+  Future<DailyRoutine> applyTaskDraft(String taskId, {required String expectedToken,
+      bool? done, String? option}) {
+    if ((done == null) == (option == null)) {
+      throw const ApiException('Rascunho inválido.');
+    }
+    if (done != null) {
+      return _taskMutation('/daily-tasks/$taskId/${done ? 'complete' : 'reopen'}',
+          method: 'POST', expectedToken: expectedToken, maxConflictRetries: 0);
+    }
+    return _taskMutation('/daily-tasks/$taskId/option', method: 'PUT',
+        body: {'selectedOption': option}, expectedToken: expectedToken,
+        maxConflictRetries: 0);
+  }
+
   // Retry only explicit version conflicts. Do not replay ambiguous network
   // failures: the server may already have committed the task and its points.
   Future<DailyRoutine> _taskMutation(String path, {
     required String method, Object? body, String? expectedToken,
+    int maxConflictRetries = 2,
   }) async {
     for (var attempt = 0; ; attempt++) {
       try {
@@ -269,7 +286,7 @@ class PacusApi {
         if (expectedToken != null) await _cacheConfirmed(raw, expectedToken);
         return routine;
       } on ApiException catch (e) {
-        if (e.statusCode != 409 || attempt >= 2) rethrow;
+        if (e.statusCode != 409 || attempt >= maxConflictRetries) rethrow;
         await Future<void>.delayed(Duration(milliseconds: 150 * (attempt + 1)));
       }
     }

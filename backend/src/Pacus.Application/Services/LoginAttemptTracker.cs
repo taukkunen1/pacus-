@@ -10,9 +10,8 @@ namespace Pacus.Application.Services;
 // escalar para varias, mover o contador para o MongoDB.
 public interface ILoginAttemptTracker
 {
-    bool IsLockedOut(string key);
-    void RegisterFailure(string key);
-    void Reset(string key);
+    Task<bool> TryBeginAsync(string key);
+    Task ResetAsync(string key);
 }
 
 public sealed class LoginAttemptTracker : ILoginAttemptTracker
@@ -32,6 +31,27 @@ public sealed class LoginAttemptTracker : ILoginAttemptTracker
     public LoginAttemptTracker() : this(() => DateTime.UtcNow) { }
 
     public LoginAttemptTracker(Func<DateTime> utcNow) => _utcNow = utcNow;
+
+    public Task<bool> TryBeginAsync(string key)
+    {
+        PurgeExpired();
+        var entry = _entries.GetOrAdd(key, _ => new Entry());
+        lock (entry)
+        {
+            var now = _utcNow();
+            if (now - entry.LastFailureUtc >= LockoutDuration) entry.Failures = 0;
+            if (entry.Failures >= MaxFailures) return Task.FromResult(false);
+            entry.Failures++;
+            entry.LastFailureUtc = now;
+            return Task.FromResult(true);
+        }
+    }
+
+    public Task ResetAsync(string key)
+    {
+        Reset(key);
+        return Task.CompletedTask;
+    }
 
     public bool IsLockedOut(string key)
     {

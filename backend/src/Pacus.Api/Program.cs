@@ -227,7 +227,7 @@ builder.Services.AddScoped<IChatReadStateRepository, ChatReadStateRepository>();
 builder.Services.AddScoped<ICurrentUserService, HttpCurrentUserService>();
 builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<ITokenService, JwtTokenService>();
-builder.Services.AddSingleton<ILoginAttemptTracker, LoginAttemptTracker>();
+builder.Services.AddSingleton<ILoginAttemptTracker, MongoLoginAttemptTracker>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IBootstrapService, BootstrapService>();
 
@@ -354,7 +354,8 @@ using (var migrationScope = app.Services.CreateScope())
             Name = "water_event_idempotency"
         });
     var waterIndexTask = mongo.WaterIntakes.Indexes.CreateOneAsync(waterEventIndex);
-    await Task.WhenAll(ledgerTask, waterIndexTask);
+    var loginIndexTask = MongoLoginAttemptTracker.EnsureExpiryIndexAsync(mongo);
+    await Task.WhenAll(ledgerTask, waterIndexTask, loginIndexTask);
     var migrated = await ledgerTask;
     if (migrated > 0)
         app.Logger.LogInformation("Backfilled source references for {Count} point transactions.", migrated);

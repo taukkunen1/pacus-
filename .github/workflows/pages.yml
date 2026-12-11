@@ -38,7 +38,18 @@ jobs:
       - run: flutter pub get
       # Keep errors and warnings blocking; Flutter stable reports legacy Material imports as info.
       - run: flutter analyze --no-fatal-infos
-      - run: flutter build web --release --dart-define=PACUS_API_BASE_URL=https://pacus-pacus-api.fly.dev/api/v1
+      - name: Build web (cookie mode is opt-in)
+        env:
+          COOKIE_MODE: ${{ vars.PACUS_COOKIE_SESSIONS }}
+        run: |
+          set -euo pipefail
+          if [ "$COOKIE_MODE" = "true" ]; then
+            # Fail before publishing if DNS/TLS or the backend is not ready.
+            curl --fail --silent --show-error --connect-timeout 10 --max-time 45 https://api.pacus.com.br/api/v1/health | python -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["authMode"] in ("staged","required")'
+            flutter build web --release --dart-define=PACUS_COOKIE_SESSIONS=true --dart-define=PACUS_API_BASE_URL=https://api.pacus.com.br/api/v1
+          else
+            flutter build web --release --dart-define=PACUS_API_BASE_URL=https://pacus-pacus-api.fly.dev/api/v1
+          fi
 
       - name: Version Flutter entry points for browser caches
         env:

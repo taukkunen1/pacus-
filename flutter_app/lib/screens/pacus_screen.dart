@@ -178,6 +178,8 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
             width: 440,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(22),
+                isExpanded: true,
                 initialValue: stage,
                 decoration: const InputDecoration(labelText: 'Estágio'),
                 items: const [

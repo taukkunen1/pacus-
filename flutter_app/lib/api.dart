@@ -15,6 +15,14 @@ class PacusApi {
   static const baseUrl = String.fromEnvironment('PACUS_API_BASE_URL', defaultValue: 'https://pacus-pacus-api.fly.dev/api/v1');
   static const _tokenKey = 'pacus.auth.token', _roleKey = 'pacus.auth.role', _userIdKey = 'pacus.auth.userId', _nameKey = 'pacus.auth.name';
   final http.Client _client;
+  Future<void> _routineTail = Future<void>.value();
+
+  // Serialize routine work across HomeScreen instances (including tab changes).
+  Future<T> runRoutineAction<T>(Future<T> Function() action) {
+    final result = _routineTail.then((_) => action());
+    _routineTail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
 
   Future<AuthSession?> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -46,12 +54,36 @@ class PacusApi {
     }
   }
 
-  Future<void> completeTask(String taskId) => request('/daily-tasks/$taskId/complete', method: 'POST').then((_) {});
-  Future<void> reopenTask(String taskId) => request('/daily-tasks/$taskId/reopen', method: 'POST').then((_) {});
+  Future<DailyRoutine> completeTask(String taskId, {String? expectedToken}) =>
+      _taskMutation('/daily-tasks/$taskId/complete', method: 'POST', expectedToken: expectedToken);
+  Future<DailyRoutine> reopenTask(String taskId, {String? expectedToken}) =>
+      _taskMutation('/daily-tasks/$taskId/reopen', method: 'POST', expectedToken: expectedToken);
+  Future<DailyRoutine> selectTaskOption(String taskId, String option, {String? expectedToken}) =>
+      _taskMutation('/daily-tasks/$taskId/option', method: 'PUT',
+          body: {'selectedOption': option}, expectedToken: expectedToken);
 
-  Future<dynamic> request(String path, {String method = 'GET', Object? body, bool authenticated = true}) async {
+  // Retry only explicit version conflicts. Do not replay ambiguous network
+  // failures: the server may already have committed the task and its points.
+  Future<DailyRoutine> _taskMutation(String path, {
+    required String method, Object? body, String? expectedToken,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return DailyRoutine.fromJson(await request(path, method: method,
+            body: body, expectedToken: expectedToken));
+      } on ApiException catch (e) {
+        if (e.statusCode != 409 || attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 150 * (attempt + 1)));
+      }
+    }
+  }
+
+  Future<dynamic> request(String path, {String method = 'GET', Object? body, bool authenticated = true, String? expectedToken}) async {
     final prefs = await SharedPreferences.getInstance();
     final token = authenticated ? prefs.getString(_tokenKey) : null;
+    if (expectedToken != null && token != expectedToken) {
+      throw const ApiException('A sessão mudou. Entre novamente.');
+    }
     final headers = <String, String>{'Content-Type': 'application/json', if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token'};
     final uri = Uri.parse('$baseUrl$path');
     final encoded = body == null ? null : jsonEncode(body);

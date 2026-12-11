@@ -70,6 +70,8 @@ public class StoreService : IStoreService
     public async Task<StoreItem> UpdateItemAsync(ObjectId familyId, string itemId, CreateStoreItemRequest request)
     {
         var item = await GetOwnedItemAsync(familyId, itemId);
+        // Preserve the old category for pending historical redemptions.
+        EnsureNoScreenReward(item.Category, item.ScreenTimeMinutes);
 
         if (request.DailyLimit is not null && request.DailyLimit <= 0)
             throw new ValidationException("O limite diario, quando informado, deve ser maior que zero.");
@@ -173,7 +175,9 @@ public class StoreService : IStoreService
             throw new ValidationException("Saldo de Pacus Points insuficiente para aprovar este resgate.");
 
         var item = await _storeRepository.GetItemByIdAsync(redemption.StoreItemId);
-        EnsureNoScreenReward(item?.Category, redemption.ScreenTimeMinutes ?? item?.ScreenTimeMinutes);
+        if (item is null || item.FamilyId != familyId)
+            throw new ValidationException("Item antigo indisponível. Encerre o pedido sem descontar pontos.");
+        EnsureNoScreenReward(item.Category, redemption.ScreenTimeMinutes ?? item.ScreenTimeMinutes);
         var timezone = await _familyTimezoneService.GetTimezoneAsync(familyId);
 
         // Debita o saldo — gera a transacao ANTES de marcar aprovado, para que uma falha aqui
@@ -197,7 +201,7 @@ public class StoreService : IStoreService
         await _storeRepository.UpdateRedemptionAsync(redemption);
 
         // Baixa de estoque para itens finitos (ex. o Hot Wheels tem 1 unidade).
-        if (item is not null && item.Stock is not null)
+        if (item.Stock is not null)
         {
             item.Stock -= 1;
             if (item.Stock <= 0) item.Active = false;

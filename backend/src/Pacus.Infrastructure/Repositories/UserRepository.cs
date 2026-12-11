@@ -1,4 +1,5 @@
 using MongoDB.Bson;
+using Pacus.Application.Exceptions;
 using MongoDB.Driver;
 using Pacus.Application.Interfaces;
 using Pacus.Domain.Entities;
@@ -25,8 +26,24 @@ public class UserRepository : IUserRepository
         return user;
     }
 
-    public Task UpdateAsync(User user) =>
-        _context.Users.ReplaceOneAsync(u => u.Id == user.Id, user);
+    // Credential/account updates rotate the stamp atomically. A stale writer
+    // must not restore credentials or a previously revoked session version.
+    public async Task UpdateAsync(User user)
+    {
+        var previous = user.SessionVersion;
+        user.SessionVersion = Guid.NewGuid().ToString("N");
+        var result = await _context.Users.ReplaceOneAsync(
+            u => u.Id == user.Id && u.SessionVersion == previous, user);
+        if (result.MatchedCount == 0)
+        {
+            user.SessionVersion = previous;
+            throw new ConflictException("A conta mudou. Entre novamente e tente outra vez.");
+        }
+    }
+
+    public Task RevokeSessionsAsync(ObjectId id) =>
+        _context.Users.UpdateOneAsync(u => u.Id == id,
+            Builders<User>.Update.Set(u => u.SessionVersion, Guid.NewGuid().ToString("N")));
 
     public Task<List<User>> GetByFamilyAndRoleAsync(ObjectId familyId, UserRole role) =>
         _context.Users.Find(u => u.FamilyId == familyId && u.Role == role).ToListAsync();

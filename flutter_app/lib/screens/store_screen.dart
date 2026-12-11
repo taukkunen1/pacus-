@@ -89,7 +89,7 @@ class _StoreScreenState extends State<StoreScreen> {
   Future<void> _review(String id, bool approve) async {
     try {
       await widget.api.request('/store/redemptions/' + id + (approve ? '/approve' : '/reject'), method: 'PUT');
-      _snack(approve ? 'Resgate aprovado.' : 'Resgate rejeitado.');
+      _snack(approve ? 'Resgate aprovado.' : 'Pedido encerrado sem desconto de pontos.');
       await _load();
     } catch (e) { _snack(e.toString()); }
   }
@@ -212,6 +212,8 @@ class _StoreScreenState extends State<StoreScreen> {
             const SizedBox(height: 14),
             Text('Resgates pendentes (${pending.length})', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
             const SizedBox(height: 10),
+            const Text('Pedidos antigos de tempo de tela podem ser encerrados sem desconto de pontos.'),
+            const SizedBox(height: 10),
             for (final p in pending)
               Card(
                 child: ListTile(
@@ -219,7 +221,7 @@ class _StoreScreenState extends State<StoreScreen> {
                   subtitle: Text((p['cost'] ?? 0).toString() + ' PP'),
                   trailing: Wrap(spacing: 6, children: [
                     IconButton(onPressed: _fresh ? () => _review(p['id'].toString(), true) : null, icon: const Icon(Icons.check_circle), tooltip: 'Aprovar'),
-                    IconButton(onPressed: _fresh ? () => _review(p['id'].toString(), false) : null, icon: const Icon(Icons.cancel_outlined), tooltip: 'Rejeitar'),
+                    IconButton(onPressed: _fresh ? () => _review(p['id'].toString(), false) : null, icon: const Icon(Icons.cancel_outlined), tooltip: 'Encerrar sem desconto'),
                   ]),
                 ),
               ),

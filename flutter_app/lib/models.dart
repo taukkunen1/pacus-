@@ -14,6 +14,21 @@ class DailyTask {
   final DateTime? deletedAt;
   bool get isDone => status.toLowerCase() == 'done';
   bool get isDeleted => deletedAt != null;
+
+  // A local projection only; the server remains authoritative for points.
+  DailyTask withLocalSelection({bool? done, String? option}) => DailyTask(
+    id: id, title: title, period: period, type: type,
+    status: done == null ? status : (done ? 'done' : 'pending'),
+    points: points, order: order, description: description,
+    minimumGoalLabel: minimumGoalLabel, deletedAt: deletedAt, options: options,
+    selectedOption: option ?? selectedOption, reason: reason, plannedBy: plannedBy,
+    createdByMember: createdByMember, planCue: planCue,
+    requiresAdultApproval: requiresAdultApproval, initiative: initiative,
+    skipReason: skipReason, skipReasonNote: skipReasonNote, supportKind: supportKind,
+    supportSteps: supportSteps, completedSupportSteps: completedSupportSteps,
+    supportStartedAt: supportStartedAt, supportPostponedUntil: supportPostponedUntil,
+    supportPostponeCount: supportPostponeCount, supportHelpCount: supportHelpCount,
+  );
   factory DailyTask.fromJson(Map<String, dynamic> json) => DailyTask(
     id: json['id']?.toString() ?? '', title: json['title']?.toString() ?? 'Tarefa',
     period: json['period']?.toString() ?? 'morning', type: json['type']?.toString() ?? 'expected',
@@ -51,6 +66,16 @@ class DailyRoutine {
   int get availableGameMinutes => (gameTimerMinutes + gameTimerExtraMinutes).clamp(0, 1000000);
   int get doneTasks => tasks.where((t) => !t.isDeleted && t.isDone).length;
   int get totalTasks => tasks.where((t) => !t.isDeleted).length;
+
+  DailyRoutine withTasks(List<DailyTask> value) => DailyRoutine(
+    id: id, familyId: familyId, date: date, gameTimerEnabled: gameTimerEnabled,
+    gameTimerMinutes: gameTimerMinutes, gameTimerExtraMinutes: gameTimerExtraMinutes,
+    tasks: value, gameTimerSessionMinutes: gameTimerSessionMinutes,
+    gameTimerSessionStartedAt: gameTimerSessionStartedAt,
+    gameTimerSessionEndsAt: gameTimerSessionEndsAt,
+    gameTimerSessionRemainingSeconds: gameTimerSessionRemainingSeconds,
+    reaction: reaction, tomorrowPlanConfirmedAt: tomorrowPlanConfirmedAt,
+  );
   factory DailyRoutine.fromJson(Map<String, dynamic> json) => DailyRoutine(
     id: json['id']?.toString() ?? '', familyId: json['familyId']?.toString() ?? '', date: json['date']?.toString() ?? '',
     gameTimerEnabled: json['gameTimerEnabled'] == true, gameTimerMinutes: (json['gameTimerMinutes'] as num?)?.toInt() ?? 120,

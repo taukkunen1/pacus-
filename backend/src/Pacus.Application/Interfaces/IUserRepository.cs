@@ -10,6 +10,7 @@ public interface IUserRepository
     Task<User?> GetByEmailAsync(string email);
     Task<User> CreateAsync(User user);
     Task UpdateAsync(User user);
+    Task RevokeSessionsAsync(ObjectId id);
     Task<List<User>> GetByFamilyAndRoleAsync(ObjectId familyId, UserRole role);
 
     // Todos os membros com este codigo de familia (adulto + crianca(s)) -- usado

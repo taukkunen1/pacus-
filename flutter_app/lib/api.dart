@@ -153,14 +153,14 @@ class PacusApi {
         if (generation != _draftGeneration || !_sameDraftSession(prefs, session) ||
             routine.date != _localDate() || routine.id.isEmpty ||
             drafts.length > 64) return false;
-        if (drafts.isEmpty) return prefs.remove(_draftKey);
+        if (drafts.isEmpty) return await prefs.remove(_draftKey);
         final encoded = jsonEncode({
           'userId': session.userId, 'role': session.role,
           'day': routine.date, 'routineId': routine.id,
           'drafts': drafts,
         });
         if (encoded.length > 32 * 1024) return false;
-        return prefs.setString(_draftKey, encoded);
+        return await prefs.setString(_draftKey, encoded);
       } catch (_) {
         return false;
       }

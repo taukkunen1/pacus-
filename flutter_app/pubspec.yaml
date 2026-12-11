@@ -24,12 +24,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/LICENSE.txt
+    - assets/fonts/Nunito-OFL.txt
   fonts:
-    - family: Open Sans
+    - family: Nunito
       fonts:
-        - asset: assets/fonts/OpenSans-Regular.ttf
-          weight: 400
-        - asset: assets/fonts/OpenSans-Semibold.ttf
-          weight: 600
-        - asset: assets/fonts/OpenSans-Bold.ttf
-          weight: 700
+        - asset: assets/fonts/Nunito-Variable.ttf

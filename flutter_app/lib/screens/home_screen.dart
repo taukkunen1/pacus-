@@ -333,14 +333,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 'Uma tarefa mudou no servidor. Confira os dados e descarte os rascunhos restantes antes de editar novamente.');
             break;
           }
-          if (!alreadyApplied) {
-            if (done == true) {
-              current = await api.completeTask(task!.id, expectedToken: session.token);
-            } else if (done == false) {
-              current = await api.reopenTask(task!.id, expectedToken: session.token);
-            } else {
-              current = await api.selectTaskOption(task!.id, option!, expectedToken: session.token);
-            }
+          if (!alreadyApplied && task != null) {
+            current = await api.applyTaskDraft(task.id,
+                expectedToken: session.token, done: done, option: option);
           }
           if (!mounted) return;
           setState(() { routine = current; _drafts.remove(draft); });

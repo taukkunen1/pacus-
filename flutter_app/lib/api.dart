@@ -21,6 +21,9 @@ class PacusApi {
   static const baseUrl = String.fromEnvironment('PACUS_API_BASE_URL', defaultValue: 'https://pacus-pacus-api.fly.dev/api/v1');
   static const _tokenKey = 'pacus.auth.token', _roleKey = 'pacus.auth.role', _userIdKey = 'pacus.auth.userId', _nameKey = 'pacus.auth.name';
   static const _routineCacheKey = 'pacus.today.cache.v1';
+  static const _draftKey = 'pacus.today.drafts.v1';
+  Future<void> _draftTail = Future<void>.value();
+  int _draftGeneration = 0;
   final http.Client _client;
   final _inflightGets = <String, Future<http.Response>>{};
   final _snapshots = <String, _ReadSnapshot>{};
@@ -43,17 +46,21 @@ class PacusApi {
   // pending redemptions or mutation responses. Always revalidate on screen entry.
   Future<dynamic> readSnapshot(String path) async {
     if (!_snapshotAllowed(path)) return null;
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(_tokenKey);
-    if (token == null || token.isEmpty) return null;
-    final key = '$token|$path';
-    final entry = _snapshots[key];
-    if (entry == null) return null;
-    if (DateTime.now().difference(entry.savedAt) >= _snapshotTtl) {
-      _snapshots.remove(key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString(_tokenKey);
+      if (token == null || token.isEmpty) return null;
+      final key = '$token|$path';
+      final entry = _snapshots[key];
+      if (entry == null) return null;
+      if (DateTime.now().difference(entry.savedAt) >= _snapshotTtl) {
+        _snapshots.remove(key);
+        return null;
+      }
+      return jsonDecode(entry.json);
+    } catch (_) {
       return null;
     }
-    return jsonDecode(entry.json);
   }
 
   void _saveSnapshot(String path, String token, String json) {
@@ -93,11 +100,70 @@ class PacusApi {
 
   Future<void> logout() async {
     _invalidateReads();
+    _draftGeneration++;
+    await _draftTail;
     final prefs = await SharedPreferences.getInstance();
-    for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey]) { await prefs.remove(key); }
+    for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey, _draftKey]) { await prefs.remove(key); }
   }
 
   static String _localDate() => DateTime.now().toIso8601String().split('T').first;
+
+  bool _sameDraftSession(SharedPreferences prefs, AuthSession session) =>
+      session.userId.isNotEmpty && prefs.getString(_tokenKey) == session.token &&
+      prefs.getString(_userIdKey) == session.userId &&
+      prefs.getString(_roleKey) == session.role;
+
+  // Drafts are suggestions awaiting explicit confirmation, not server writes.
+  // They contain only task identifiers and desired/base values, never points
+  // ledger entries, notes, credentials or authorization to replay a request.
+  Future<List<Map<String, dynamic>>> readTaskDrafts(
+      AuthSession session, DailyRoutine routine) async {
+    try {
+      await _draftTail;
+      final prefs = await SharedPreferences.getInstance();
+      if (!_sameDraftSession(prefs, session) ||
+          routine.date != _localDate() || routine.id.isEmpty) return [];
+      final raw = prefs.getString(_draftKey);
+      if (raw == null) return [];
+      final data = jsonDecode(raw);
+      if (data is! Map || data['userId'] != session.userId ||
+          data['role'] != session.role || data['day'] != routine.date ||
+          data['routineId'] != routine.id || data['drafts'] is! List) return [];
+      return (data['drafts'] as List).take(64).whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => e['taskId'] is String && e['baseStatus'] is String &&
+              e['basePoints'] is int &&
+              (e['done'] is bool || e['option'] is String))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<bool> saveTaskDrafts(AuthSession session, DailyRoutine routine,
+      List<Map<String, dynamic>> drafts) {
+    final generation = _draftGeneration;
+    final result = _draftTail.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (generation != _draftGeneration || !_sameDraftSession(prefs, session) ||
+            routine.date != _localDate() || routine.id.isEmpty ||
+            drafts.length > 64) return false;
+        if (drafts.isEmpty) return prefs.remove(_draftKey);
+        final encoded = jsonEncode({
+          'userId': session.userId, 'role': session.role,
+          'day': routine.date, 'routineId': routine.id,
+          'drafts': drafts,
+        });
+        if (encoded.length > 32 * 1024) return false;
+        return prefs.setString(_draftKey, encoded);
+      } catch (_) {
+        return false;
+      }
+    });
+    _draftTail = result.then<void>((_) {});
+    return result;
+  }
 
   // Only the latest confirmed routine, for the current session and local day.
   // No credentials, chat, history, ledger or pending writes in this cache.
@@ -277,8 +343,11 @@ class PacusApi {
 
   Future<void> _persistSession(AuthSession session) async {
     _invalidateReads();
+    _draftGeneration++;
+    await _draftTail;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_routineCacheKey);
+    await prefs.remove(_draftKey);
     await prefs.setString(_tokenKey, session.token); await prefs.setString(_roleKey, session.role);
     await prefs.setString(_userIdKey, session.userId); await prefs.setString(_nameKey, session.name);
   }
@@ -299,5 +368,9 @@ class PacusApi {
     await request(path, method: 'DELETE');
   }
 
-  void dispose() => _client.close();
+  void dispose() {
+    _invalidateReads();
+    _draftGeneration++;
+    _client.close();
+  }
 }

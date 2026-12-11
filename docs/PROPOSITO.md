@@ -84,3 +84,7 @@ produto parecer ir nessa direção.
 ## Limites da evidência
 
 PACUS é uma ferramenta de organização familiar, não tratamento médico ou psicológico. A fundamentação em estudos de autonomia e reforço não comprova eficácia clínica específica do aplicativo. Evitar promessas de reduzir ansiedade ou tratar transtornos sem avaliação apropriada. Priorizar o bem-estar, a possibilidade de parar e atividades fora da tela.
+
+## Regra de produto não punitivo
+
+Novas tarefas podem valer zero pontos. A configuração inicial deve permitir atividades sem recompensa. Ajustes manuais de saldo são apenas acréscimos; estornos de registros incorretos e resgates voluntários são operações contábeis, não consequências disciplinares. O cadastro não cria recompensas de tempo de tela. APIs legadas de tempo de tela ainda precisam de revisão de compatibilidade antes de remoção. Não usar reabertura, exclusão ou alteração de tarefas concluídas para punir. Não condicionar cuidados básicos ao desempenho. Referência adicional: AAP, Effective Discipline to Raise Healthy Children (2018), https://pubmed.ncbi.nlm.nih.gov/30397164/.

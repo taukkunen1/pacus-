@@ -33,9 +33,9 @@ public static class TaskValidation
     // Regra não punitiva compartilhada por tarefas permanentes e diárias.
     public static void ValidatePoints(int points)
     {
-        if (points < 1 || points > 10)
+        if (points < 0 || points > 10)
             throw new ValidationException(
-                "Cada tarefa deve valer entre 1 e 10 Pacus Points. Tarefas nao podem descontar pontos.");
+                "Cada tarefa pode valer de 0 a 10 Pacus Points. Tarefas nao podem descontar pontos.");
     }
 }
 

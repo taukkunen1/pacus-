@@ -56,6 +56,51 @@ public class PointTransactionRepository : IPointTransactionRepository
         });
     }
 
+    public async Task<int> GetTaskRewardAsync(ObjectId familyId, string taskId)
+    {
+        var reward = await _context.PointTransactions.Aggregate()
+            .Match(t => t.FamilyId == familyId && t.TaskId == taskId &&
+                (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal))
+            .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync();
+        return reward?.Total ?? 0;
+    }
+
+    public async Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, UserRole role,
+        string date, int goalMl, int rewardPoints)
+    {
+        using var session = await _context.Database.Client.StartSessionAsync();
+        await session.WithTransactionAsync(async (handle, ct) =>
+        {
+            var wallet = await _context.Pacus.UpdateOneAsync(handle, p => p.FamilyId == familyId,
+                Builders<Domain.Entities.Pacus>.Update.Inc(p => p.WalletSpendVersion, 1), cancellationToken: ct);
+            if (wallet.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
+            var total = await _context.WaterIntakes.Aggregate(handle)
+                .Match(x => x.FamilyId == familyId && x.ActorId == actorId && x.Date == date)
+                .Group(x => 1, g => new { Total = g.Sum(x => x.AmountMl) }).FirstOrDefaultAsync(ct);
+            var taskId = $"water:{actorId}:{date}";
+            var reward = await _context.PointTransactions.Aggregate(handle)
+                .Match(t => t.FamilyId == familyId && t.TaskId == taskId &&
+                    (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal))
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);
+            var effective = reward?.Total ?? 0;
+            var reached = (total?.Total ?? 0) >= goalMl;
+            var delta = reached ? (effective <= 0 ? rewardPoints - effective : 0) : (effective > 0 ? -effective : 0);
+            if (delta == 0) return true;
+            var balance = await _context.PointTransactions.Aggregate(handle).Match(t => t.FamilyId == familyId)
+                .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync(ct);
+            await _context.PointTransactions.InsertOneAsync(handle, new PointTransaction
+            {
+                Id = ObjectId.GenerateNewId(), FamilyId = familyId, Date = date,
+                TaskId = taskId, TaskTitle = "Meta de hidratação", SourceType = "task", SourceId = taskId,
+                Type = delta > 0 ? PointTransactionType.Award : PointTransactionType.Reversal,
+                Points = delta, BalanceAfter = (balance?.Total ?? 0) + delta,
+                ActorId = actorId, ActorRole = role, CreatedAt = DateTime.UtcNow,
+                Reason = delta > 0 ? "Meta diária registrada" : "Correção de registro desfeito"
+            }, cancellationToken: ct);
+            return true;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
     public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
     {
         using var session = await _context.Database.Client.StartSessionAsync();

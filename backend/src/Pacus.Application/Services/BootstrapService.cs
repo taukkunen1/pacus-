@@ -17,7 +17,7 @@ public class BootstrapService : IBootstrapService
 
     private readonly IUserRepository _userRepository;
     private readonly IPacusRepository _pacusRepository;
-    private readonly IStoreRepository _storeRepository;
+
     private readonly IPasswordHasher _passwordHasher;
 
     public BootstrapService(
@@ -28,7 +28,7 @@ public class BootstrapService : IBootstrapService
     {
         _userRepository = userRepository;
         _pacusRepository = pacusRepository;
-        _storeRepository = storeRepository;
+
         _passwordHasher = passwordHasher;
     }
 
@@ -115,27 +115,7 @@ public class BootstrapService : IBootstrapService
 
         await _pacusRepository.CreateAsync(pacus);
 
-        // Recompensa de tela opcional para famílias que decidirem usá-la. Começa com
-        // 30 minutos, um resgate por dia; o backend limita o total adicional a 60 min/dia.
-        var screenTimeItem = new StoreItem
-        {
-            Id = ObjectId.GenerateNewId(),
-            FamilyId = familyId,
-            Title = "30 minutos de tela",
-            Description = "Resgata 30 minutos extras de tempo de tela para hoje. Recompensa opcional, combinada em família.",
-            Cost = 100,
-            Category = "screen_time",
-            Icon = "🎮",
-            Active = true,
-            Stock = null,
-            DailyLimit = 1,
-            ScreenTimeMinutes = 30,
-            CreatedBy = adult.Id,
-            CreatedAt = now,
-            UpdatedAt = now,
-        };
-
-        await _storeRepository.CreateItemAsync(screenTimeItem);
+        // Novas famílias não recebem recompensa de tempo de tela.
 
         return new BootstrapResponse(
             adult.Id.ToString(),

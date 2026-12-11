@@ -326,6 +326,18 @@ public class FakePointTransactionRepository
 {
     public readonly List<PointTransaction> Transactions = new();
 
+    public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
+    {
+        var current = await GetBalanceAsync(familyId);
+        if (target < 0 || target < current)
+            throw new Pacus.Application.Exceptions.ValidationException("O saldo manual só pode aumentar.");
+        if (target != current)
+            await CreateAsync(new PointTransaction { Id = ObjectId.GenerateNewId(), FamilyId = familyId,
+                Date = date, Points = target - current, BalanceAfter = target, Type = PointTransactionType.Adjustment,
+                ActorId = actorId, ActorRole = UserRole.Adult, Reason = reason });
+        return target;
+    }
+
     public Task<PointTransaction> CreateAsync(
         PointTransaction transaction)
     {

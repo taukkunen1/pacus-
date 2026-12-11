@@ -149,6 +149,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
 
+      if (!full && incoming.isEmpty) {
+        _pollsSinceFull++;
+        _idlePolls++;
+        if (wasNearBottom) await _markReadThroughLastMessage();
+        return;
+      }
+
       final byId = <String, Map<String, dynamic>>{
         if (!full) for (final item in _messages) item['id'].toString(): item,
         for (final item in incoming) item['id'].toString(): item,
@@ -244,6 +251,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       _localRevision++;
       _idlePolls = 0;
+      _schedulePoll();
       setState(() {
         final index = _messages.indexWhere(
           (m) => m['id']?.toString() == updated['id']?.toString(),

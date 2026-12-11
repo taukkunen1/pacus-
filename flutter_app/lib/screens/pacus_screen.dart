@@ -11,30 +11,62 @@ class PacusScreen extends StatefulWidget {
   @override State<PacusScreen> createState() => _PacusScreenState();
 }
 
-class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStateMixin {
+class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   Map<String, dynamic>? pacus;
   String? error;
   late final AnimationController swim;
+  bool _loading = false;
+  bool _fresh = false;
+  bool _foreground = true;
 
   @override void initState() {
     super.initState();
-    swim = AnimationController(vsync: this, duration: const Duration(seconds: 7))..repeat(reverse: true);
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    swim = AnimationController(vsync: this, duration: const Duration(seconds: 7));
+    if (_foreground) swim.repeat(reverse: true);
     _load();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      if (!swim.isAnimating) swim.repeat(reverse: true);
+    } else {
+      swim.stop();
+    }
+  }
+
   @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     swim.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    if (!mounted || _loading) return;
+    setState(() { _loading = true; _fresh = false; });
+    try {
+      if (pacus == null) {
+        final cached = await widget.api.readSnapshot('/pacus/me');
+        if (!mounted) return;
+        if (cached is Map<String, dynamic>) setState(() => pacus = cached);
+      }
+      await Future.wait<void>([_loadPacus(), _loadCompanion()]);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadPacus() async {
     try {
       final data = await widget.api.getMap('/pacus/me');
-      if (mounted) setState(() { pacus = data; error = null; });
+      if (mounted) setState(() { pacus = data; error = null; _fresh = true; });
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
-    if (mounted) await _loadCompanion();
   }
 
   Map<String, dynamic>? _companion;
@@ -51,7 +83,7 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
   }
 
   Future<void> _buyCompanion(int cost) async {
-    if (_buyingCompanion) return;
+    if (_buyingCompanion || _loading || _companionError != null) return;
     setState(() => _buyingCompanion = true);
     try {
       final confirmed = await showDialog<bool>(
@@ -227,6 +259,7 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
       child: ListView(
         padding: const EdgeInsets.all(18),
         children: [
+          if (_loading) const LinearProgressIndicator(),
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
           Card(
             clipBehavior: Clip.antiAlias,
@@ -302,7 +335,7 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
           ),
           if (widget.session.isAdult) ...[
             const SizedBox(height: 12),
-            OutlinedButton.icon(onPressed: _editState, icon: const Icon(Icons.tune), label: const Text('Ajustar PACUS')),
+            OutlinedButton.icon(onPressed: _fresh && !_loading ? _editState : null, icon: const Icon(Icons.tune), label: const Text('Ajustar PACUS')),
           ],
           const SizedBox(height: 16),
           Row(children: [

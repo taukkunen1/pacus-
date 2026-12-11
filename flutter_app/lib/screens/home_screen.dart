@@ -333,7 +333,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 'Uma tarefa mudou no servidor. Confira os dados e descarte os rascunhos restantes antes de editar novamente.');
             break;
           }
-          if (!alreadyApplied && task != null) {
+          if (!alreadyApplied) {
             current = await api.applyTaskDraft(task.id,
                 expectedToken: session.token, done: done, option: option);
           }

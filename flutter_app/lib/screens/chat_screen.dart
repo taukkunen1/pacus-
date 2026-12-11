@@ -25,13 +25,26 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _messages = <Map<String, dynamic>>[];
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode = FocusNode();
 
+  static const _suggestedReplies = [
+    'Entendi. Me conta um pouco mais?',
+    'Tudo bem, vamos resolver isso juntos.',
+    'Quer conversar sobre isso agora?',
+  ];
+
   Timer? _pollTimer;
+  bool _foreground = true;
+  int _idlePolls = 0;
+  int _pollsSinceFull = 0;
+  int _localRevision = 0;
+  String? _serverCursor;
+  String? _lastReadId;
+  final _imageFutures = <String, Future<Uint8List>>{};
   bool _loading = true;
   bool _refreshing = false;
   bool _sending = false;
@@ -44,17 +57,40 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _foreground = WidgetsBinding.instance.lifecycleState == null ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
     _scrollController.addListener(_handleScroll);
     _loadInitial();
-    _pollTimer = Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => _refreshNewMessages(),
-    );
+    _schedulePoll();
+  }
+
+  void _schedulePoll() {
+    _pollTimer?.cancel();
+    if (!mounted || !_foreground) return;
+    final delay = _idlePolls < 2 ? 2 : (_idlePolls < 5 ? 5 : 10);
+    _pollTimer = Timer(Duration(seconds: delay), () async {
+      await _refreshNewMessages();
+      _schedulePoll();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _pollTimer?.cancel();
+    if (_foreground) {
+      _pollsSinceFull = 5;
+      _idlePolls = 0;
+      _schedulePoll();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
+    _imageFutures.clear();
     _scrollController.removeListener(_handleScroll);
     _messageController.dispose();
     _scrollController.dispose();
@@ -71,6 +107,7 @@ class _ChatScreenState extends State<ChatScreen> {
           .toList();
 
       if (!mounted) return;
+      _serverCursor = loaded.isEmpty ? null : loaded.last['id']?.toString();
       setState(() {
         _messages
           ..clear()
@@ -90,46 +127,65 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _refreshNewMessages() async {
-    if (_loading || _refreshing || (_messages.isEmpty && _error != null)) {
-      return;
-    }
-
+    if (!mounted || !_foreground || _loading || _refreshing || _sending) return;
     _refreshing = true;
+    final revision = _localRevision;
     try {
       final wasNearBottom = _isNearBottom;
-      final data = await widget.api.getList('/chat/messages');
-      final refreshed = data
-          .whereType<Map>()
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
+      // Older requests can change status without gaining a new message ID.
+      // Reconcile the full recent window periodically (and while a request
+      // is pending), while ordinary chat uses the existing incremental API.
+      final pendingRequest = _messages.any((m) =>
+          m['kind'] == 'request' && m['requestStatus'] == 'pending');
+      final full = _serverCursor == null || _pollsSinceFull >= 5 || pendingRequest;
+      final path = full ? '/chat/messages'
+          : '/chat/messages?afterId=${Uri.encodeQueryComponent(_serverCursor!)}';
+      final data = await widget.api.getList(path);
+      final incoming = data.whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item)).toList();
+      if (!mounted || !_foreground) return;
+      if (revision != _localRevision) {
+        _pollsSinceFull = 5;
+        return;
+      }
 
-      if (!mounted) return;
+      if (!full && incoming.isEmpty) {
+        _pollsSinceFull++;
+        _idlePolls++;
+        if (wasNearBottom) await _markReadThroughLastMessage();
+        return;
+      }
 
+      final byId = <String, Map<String, dynamic>>{
+        if (!full) for (final item in _messages) item['id'].toString(): item,
+        for (final item in incoming) item['id'].toString(): item,
+      };
+      final refreshed = byId.values.toList()
+        ..sort((a, b) => a['id'].toString().compareTo(b['id'].toString()));
+      if (refreshed.length > 100) {
+        refreshed.removeRange(0, refreshed.length - 100);
+      }
+      if (incoming.isNotEmpty) _serverCursor = incoming.last['id']?.toString();
+      if (full && incoming.isEmpty) _serverCursor = null;
+      _pollsSinceFull = full ? 0 : _pollsSinceFull + 1;
       final changed = refreshed.length != _messages.length ||
           refreshed.asMap().entries.any((entry) {
             if (entry.key >= _messages.length) return true;
-            final current = _messages[entry.key];
-            final next = entry.value;
-            return current['id']?.toString() != next['id']?.toString() ||
-                current['requestStatus']?.toString() !=
-                    next['requestStatus']?.toString();
+            return jsonEncode(_messages[entry.key]) != jsonEncode(entry.value);
           });
-
-      if (!changed) return;
-
-      setState(() {
-        _messages
-          ..clear()
-          ..addAll(refreshed);
-        _error = null;
-      });
-
+      _idlePolls = changed ? 0 : _idlePolls + 1;
+      if (changed || _error != null) {
+        setState(() {
+          _messages..clear()..addAll(refreshed);
+          _error = null;
+        });
+      }
       if (wasNearBottom) {
-        _scrollToBottom();
+        if (changed) _scrollToBottom();
         await _markReadThroughLastMessage();
       }
     } catch (_) {
-      // A proxima rodada tenta de novo sem interromper a conversa.
+      _idlePolls = 5;
     } finally {
       _refreshing = false;
     }
@@ -142,9 +198,9 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _markReadThroughLastMessage() async {
-    if (_markingRead || _messages.isEmpty) return;
+    if (!mounted || !_foreground || _markingRead || _messages.isEmpty) return;
     final lastId = _messages.last['id']?.toString();
-    if (lastId == null || lastId.isEmpty) return;
+    if (lastId == null || lastId.isEmpty || lastId == _lastReadId) return;
 
     _markingRead = true;
     try {
@@ -152,7 +208,10 @@ class _ChatScreenState extends State<ChatScreen> {
         '/chat/read',
         {'lastMessageId': lastId},
       );
-      widget.onUnreadChanged?.call(_attentionCount(result));
+      if (mounted) {
+        _lastReadId = lastId;
+        widget.onUnreadChanged?.call(_attentionCount(result));
+      }
     } catch (_) {
       // A leitura sera tentada de novo no proximo polling/scroll.
     } finally {
@@ -168,165 +227,12 @@ class _ChatScreenState extends State<ChatScreen> {
     return unread + pending;
   }
 
-  Future<void> _sendQuickRequest(
-    String type, {
-    int? minutes,
-    String? note,
-  }) async {
-    if (_sending) return;
-    setState(() => _sending = true);
-
-    try {
-      final body = <String, dynamic>{'type': type};
-      if (minutes != null) {
-        body['minutes'] = minutes;
-      }
-      if (note != null && note.trim().isNotEmpty) {
-        body['note'] = note.trim();
-      }
-
-      final sent = await widget.api.postMap(
-        '/chat/requests',
-        body,
-      );
-
-      if (!mounted) return;
-      setState(() {
-        if (!_messages.any(
-          (m) => m['id']?.toString() == sent['id']?.toString(),
-        )) {
-          _messages.add(sent);
-        }
-      });
-      _scrollToBottom();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pedido enviado para o adulto.')),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Nao foi possivel enviar o pedido: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  Future<void> _openQuickRequestComposer(String type) async {
-    final controller = TextEditingController();
-    int minutes = 10;
-
-    final submitted = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final isExtraTime = type == 'extra_time';
-            final title = switch (type) {
-              'help' => 'Pedir ajuda',
-              'change_task' => 'Conversar sobre uma tarefa',
-              _ => 'Pedir tempo extra',
-            };
-
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                4,
-                20,
-                20 + MediaQuery.viewInsetsOf(context).bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(title, style: Theme.of(context).textTheme.titleLarge),
-                  const SizedBox(height: 8),
-                  Text(
-                    isExtraTime
-                        ? 'Escolha o tempo e conte ao adulto por que ele seria útil.'
-                        : 'Você pode enviar só o pedido ou explicar um pouco melhor.',
-                  ),
-                  if (isExtraTime) ...[
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      children: [10, 20, 30, 45, 60]
-                          .map(
-                            (value) => ChoiceChip(
-                              label: Text('+$value min'),
-                              selected: minutes == value,
-                              onSelected: (_) =>
-                                  setModalState(() => minutes = value),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: controller,
-                    autofocus: !isExtraTime,
-                    maxLength: 500,
-                    minLines: 2,
-                    maxLines: 4,
-                    decoration: const InputDecoration(
-                      labelText: 'Quer explicar? (opcional)',
-                      hintText: 'Escreva aqui...',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: () => Navigator.pop(context, true),
-                    icon: const Icon(Icons.send_outlined),
-                    label: const Text('Enviar pedido'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-
-    if (submitted != true || !mounted) {
-      controller.dispose();
-      return;
-    }
-
-    final note = controller.text;
-    controller.dispose();
-    await _sendQuickRequest(
-      type,
-      minutes: type == 'extra_time' ? minutes : null,
-      note: note,
-    );
-  }
-
   void _useSuggestedReply(String text) {
     _messageController.text = text;
     _messageController.selection = TextSelection.collapsed(
       offset: _messageController.text.length,
     );
     _focusNode.requestFocus();
-  }
-
-  List<String> get _suggestedReplies {
-    if (widget.session.isAdult) {
-      return const [
-        'Entendi. Me conta um pouco mais?',
-        'Tudo bem, vamos resolver isso juntos.',
-        'Quer conversar sobre isso agora?',
-      ];
-    }
-
-    return const [
-      'Pode me ajudar?',
-      'Quero conversar sobre uma tarefa.',
-      'Tudo bem, obrigado!',
-    ];
   }
 
   Future<void> _reviewRequest(
@@ -343,6 +249,9 @@ class _ChatScreenState extends State<ChatScreen> {
       );
 
       if (!mounted) return;
+      _localRevision++;
+      _idlePolls = 0;
+      _schedulePoll();
       setState(() {
         final index = _messages.indexWhere(
           (m) => m['id']?.toString() == updated['id']?.toString(),
@@ -353,7 +262,7 @@ class _ChatScreenState extends State<ChatScreen> {
       });
 
       final summary = await widget.api.getMap('/chat/unread-count');
-      widget.onUnreadChanged?.call(_attentionCount(summary));
+      if (mounted) widget.onUnreadChanged?.call(_attentionCount(summary));
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -442,9 +351,25 @@ class _ChatScreenState extends State<ChatScreen> {
     _focusNode.requestFocus();
   }
 
-  Future<Uint8List> _loadChatImage(String messageId) async {
-    final data = await widget.api.getMap('/chat/messages/$messageId/image');
-    return base64Decode(data['image'] as String);
+  Future<Uint8List> _loadChatImage(String messageId) {
+    final cached = _imageFutures[messageId];
+    if (cached != null) return cached;
+    if (_imageFutures.length >= 8) {
+      _imageFutures.remove(_imageFutures.keys.first);
+    }
+    final future = _fetchChatImage(messageId);
+    _imageFutures[messageId] = future;
+    return future;
+  }
+
+  Future<Uint8List> _fetchChatImage(String messageId) async {
+    try {
+      final data = await widget.api.getMap('/chat/messages/$messageId/image');
+      return base64Decode(data['image'] as String);
+    } catch (_) {
+      _imageFutures.remove(messageId);
+      rethrow;
+    }
   }
 
   Future<void> _sendMessage() async {
@@ -462,6 +387,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (!mounted) return;
 
+      _localRevision++;
+      _idlePolls = 0;
       setState(() {
         if (!_messages.any((m) => m['id']?.toString() == sent['id']?.toString())) {
           _messages.add(sent);
@@ -598,65 +525,24 @@ class _ChatScreenState extends State<ChatScreen> {
                         },
                       ),
               ),
-            if (!widget.session.isAdult)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Precisa de apoio? Pedir ajuda não tira pontos.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ActionChip(
-                          avatar: const Icon(Icons.help_outline, size: 18),
-                          label: const Text('Preciso de ajuda'),
-                          onPressed: _sending
-                              ? null
-                              : () => _openQuickRequestComposer('help'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.swap_horiz, size: 18),
-                          label: const Text('Conversar sobre uma tarefa'),
-                          onPressed: _sending
-                              ? null
-                              : () => _openQuickRequestComposer('change_task'),
-                        ),
-                        ActionChip(
-                          avatar: const Icon(Icons.timer_outlined, size: 18),
-                          label: const Text('Pedir tempo extra'),
-                          onPressed: _sending
-                              ? null
-                              : () => _openQuickRequestComposer('extra_time'),
-                        ),
-                      ],
-                    ),
-                  ],
+            if (widget.session.isAdult)
+              SizedBox(
+                height: 42,
+                child: ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _suggestedReplies.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final reply = _suggestedReplies[index];
+                    return ActionChip(
+                      avatar: const Icon(Icons.auto_awesome_outlined, size: 17),
+                      label: Text(reply),
+                      onPressed: _sending ? null : () => _useSuggestedReply(reply),
+                    );
+                  },
                 ),
               ),
-            SizedBox(
-              height: 42,
-              child: ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                scrollDirection: Axis.horizontal,
-                itemCount: _suggestedReplies.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final reply = _suggestedReplies[index];
-                  return ActionChip(
-                    avatar: const Icon(Icons.auto_awesome_outlined, size: 17),
-                    label: Text(reply),
-                    onPressed: _sending ? null : () => _useSuggestedReply(reply),
-                  );
-                },
-              ),
-            ),
             if (_attachedImage case final image?)
               ListTile(
                 dense: true,

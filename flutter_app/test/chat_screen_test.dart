@@ -17,7 +17,7 @@ class FakeChatApi extends PacusApi {
         {
           'id': '507f1f77bcf86cd799439011',
           'senderId': 'other-user',
-          'senderName': 'Hector',
+          'senderName': 'Membro Exemplo',
           'senderRole': 'Child',
           'text': 'Oi!',
           'createdAt': '2026-09-23T12:00:00Z',

@@ -6,10 +6,12 @@ import 'package:pacus_flutter/screens/chat_screen.dart';
 
 class FakeChatApi extends PacusApi {
   int markReadCalls = 0;
+  final messagePaths = <String>[];
   Map<String, dynamic>? lastReadPayload;
 
   @override
   Future<List<dynamic>> getList(String path) async {
+    messagePaths.add(path);
     if (path == '/chat/messages') {
       return [
         {
@@ -41,6 +43,7 @@ class FakeChatApi extends PacusApi {
 
 void main() {
   testWidgets('adds the selected emoji to the message draft', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(
       MaterialApp(
         home: ChatScreen(
@@ -69,6 +72,7 @@ void main() {
   });
 
   testWidgets('loads chat and marks last visible message as read', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final api = FakeChatApi();
     int? unread;
 
@@ -100,5 +104,34 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('chat usa cursor e nao repete marcacao de leitura',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = FakeChatApi();
+    await tester.pumpWidget(MaterialApp(home: ChatScreen(
+      api: api,
+      session: const AuthSession(token: 'token', userId: 'adult-user',
+          role: 'Adult', name: 'Adulto'),
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(api.markReadCalls, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(api.messagePaths, contains(
+      '/chat/messages?afterId=507f1f77bcf86cd799439011'));
+    expect(api.markReadCalls, 1);
+    expect(find.text('Oi!'), findsOneWidget);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    final count = api.messagePaths.length;
+    await tester.pump(const Duration(seconds: 12));
+    expect(api.messagePaths.length, count);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    api.dispose();
   });
 }

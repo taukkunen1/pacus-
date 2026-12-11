@@ -251,6 +251,56 @@ public class AuthHttpIntegrationTests : IClassFixture<MongoIntegrationFixture>
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
+    [Fact]
+    public async Task RevokeSessions_RejectsOldTokensAndAllowsNewLogin()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        async Task<string> Login()
+        {
+            using var response = await client.PostAsJsonAsync("/api/v1/auth/adult/login",
+                new { email = family.AdultEmail, password = family.AdultPassword });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString()!;
+        }
+        var first = await Login();
+        var second = await Login();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first);
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/v1/auth/revoke-sessions", null)).StatusCode);
+        foreach (var old in new[] { first, second })
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", old);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);
+        }
+        client.DefaultRequestHeaders.Authorization = null;
+        var fresh = await Login();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", fresh);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/points")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ChangingMemberPin_RevokesOldMemberToken()
+    {
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
+        var family = await BootstrapAsync(client);
+        var member = await client.PostAsJsonAsync("/api/v1/auth/child/login",
+            new { userId = family.ChildUserId, pin = family.ChildPin });
+        var oldToken = (await member.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        var adult = await client.PostAsJsonAsync("/api/v1/auth/adult/login",
+            new { email = family.AdultEmail, password = family.AdultPassword });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            (await adult.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString());
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(
+            $"/api/v1/family/children/{family.ChildUserId}/pin", new { newPin = "4321" })).StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", oldToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/points")).StatusCode);
+        client.DefaultRequestHeaders.Authorization = null;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/v1/auth/child/login",
+            new { userId = family.ChildUserId, pin = "4321" })).StatusCode);
+    }
+
     private static async Task<TestFamily> BootstrapAsync(HttpClient client)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];

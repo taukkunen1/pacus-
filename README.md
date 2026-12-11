@@ -35,7 +35,7 @@ O adulto cadastra itens (brinquedo, atividade, tempo de tela, outro); a criança
 - **Limite diário** (`dailyLimit`) — quantas vezes por dia operacional este item pode ser resgatado (pedidos rejeitados não contam para o limite).
 - **Tempo de tela concedido** (`screenTimeMinutes`) — ao aprovar, soma automaticamente esses minutos no game timer do dia (mesmo mecanismo dos botões +5/-5 min do adulto).
 
-Novas famílias não recebem um item padrão de tempo de tela; a API legada ainda mantém compatibilidade com itens antigos.
+A loja não oferece recompensas de tempo de tela. Itens antigos ficam fora do catálogo; pedidos pendentes podem ser encerrados sem desconto. O histórico é preservado.
 
 ## Desenvolvimento local
 

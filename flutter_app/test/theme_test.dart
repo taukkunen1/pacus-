@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pacus_flutter/theme.dart';
+import 'package:pacus_flutter/ui/pacus_theme_menu.dart';
 
 double contrast(Color a, Color b) {
   final x = a.computeLuminance();
@@ -30,4 +31,37 @@ void main() {
       expect(shape.borderRadius, BorderRadius.circular(26));
     }
   });
+  for (final width in [360.0, 768.0, 1200.0]) {
+    for (final dark in [false, true]) {
+      testWidgets('appearance menu renders at $width, dark=$dark', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        ThemeMode? selected;
+        await tester.pumpWidget(MaterialApp(
+          theme: dark ? PacusTheme.dark() : PacusTheme.light(),
+          home: Scaffold(body: Align(
+            alignment: Alignment.topRight,
+            child: PacusThemeMenu(
+              themeMode: ThemeMode.system,
+              onChanged: (value) => selected = value,
+              compact: width < 900,
+            ),
+          )),
+        ));
+        await tester.tap(find.byTooltip('Aparência'));
+        await tester.pumpAndSettle();
+        expect(find.text('Modo diurno'), findsOneWidget);
+        expect(find.text('Modo noturno'), findsOneWidget);
+        expect(find.text('Seguir dispositivo'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Modo noturno'));
+        await tester.pumpAndSettle();
+        expect(selected, ThemeMode.dark);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
 }

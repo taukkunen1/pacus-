@@ -23,6 +23,7 @@ public class JwtTokenService : ITokenService
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(ClaimTypes.Role, user.Role.ToString()),
             new Claim("familyId", user.FamilyId.ToString()),
+            new Claim("session_version", user.SessionVersion ?? "initial"),
             new Claim("name", user.Name),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
         };

@@ -11,6 +11,8 @@ public class User
     public string? Email { get; set; }
     public string? PasswordHash { get; set; }
     public string? PinHash { get; set; }
+    // Opaque version; old Mongo documents have null. Never exposed in public DTOs.
+    public string? SessionVersion { get; set; }
 
     // So o adulto tem (reset de senha "esqueci minha senha" sem depender de e-mail --
     // este projeto nao tem provedor de e-mail configurado). Gerado uma vez no bootstrap

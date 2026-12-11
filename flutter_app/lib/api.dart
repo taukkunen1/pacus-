@@ -25,6 +25,9 @@ class PacusApi {
   Future<void> _draftTail = Future<void>.value();
   int _draftGeneration = 0;
   final http.Client _client;
+  String? _boundToken;
+  bool _sessionClosed = false;
+  void Function()? onSessionInvalidated;
   final _inflightGets = <String, Future<http.Response>>{};
   final _snapshots = <String, _ReadSnapshot>{};
   int _cacheGeneration = 0;
@@ -50,7 +53,7 @@ class PacusApi {
       final prefs = await SharedPreferences.getInstance();
       await prefs.reload();
       final token = prefs.getString(_tokenKey);
-      if (token == null || token.isEmpty) return null;
+      if (_sessionClosed || token == null || token.isEmpty || (_boundToken != null && token != _boundToken)) return null;
       final key = '$token|$path';
       final entry = _snapshots[key];
       if (entry == null) return null;
@@ -84,8 +87,11 @@ class PacusApi {
 
   Future<AuthSession?> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
     final token = prefs.getString(_tokenKey);
     if (token == null || token.isEmpty) return null;
+    _boundToken = token;
+    _sessionClosed = false;
     return AuthSession(token: token, userId: prefs.getString(_userIdKey) ?? '', role: prefs.getString(_roleKey) ?? '', name: prefs.getString(_nameKey) ?? '');
   }
 
@@ -99,12 +105,33 @@ class PacusApi {
     await _persistSession(session); return session;
   }
 
+  Future<void> revokeAllSessions() async {
+    await request('/auth/revoke-sessions', method: 'POST');
+  }
+
   Future<void> logout() async {
     _invalidateReads();
     _draftGeneration++;
     await _draftTail;
     final prefs = await SharedPreferences.getInstance();
-    for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey, _draftKey]) { await prefs.remove(key); }
+    await prefs.reload();
+    final bound = _boundToken;
+    final wasClosed = _sessionClosed;
+    _boundToken = null;
+    _sessionClosed = true;
+    if (!wasClosed && (bound == null || prefs.getString(_tokenKey) == bound)) {
+      for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey, _draftKey]) {
+        await prefs.remove(key);
+      }
+    }
+  }
+
+  void _invalidateBoundSession() {
+    _invalidateReads();
+    _draftGeneration++;
+    _boundToken = null;
+    _sessionClosed = true;
+    onSessionInvalidated?.call();
   }
 
   static String _localDate() => DateTime.now().toIso8601String().split('T').first;
@@ -297,8 +324,12 @@ class PacusApi {
 
   Future<dynamic> request(String path, {String method = 'GET', Object? body, bool authenticated = true, String? expectedToken}) async {
     final prefs = await SharedPreferences.getInstance();
-    if (expectedToken != null) await prefs.reload();
+    if (authenticated) await prefs.reload();
     final token = authenticated ? prefs.getString(_tokenKey) : null;
+    if (authenticated && (_sessionClosed || (_boundToken != null && token != _boundToken))) {
+      if (!_sessionClosed) _invalidateBoundSession();
+      throw const ApiException('A sessão mudou. Entre novamente.', 401);
+    }
     if (expectedToken != null && token != expectedToken) {
       throw const ApiException('A sessão mudou. Entre novamente.');
     }
@@ -322,12 +353,14 @@ class PacusApi {
     } finally {
       if (writing) _invalidateReads();
     }
-    if (expectedToken != null) await prefs.reload();
-    if (authenticated && prefs.getString(_tokenKey) != token) {
-      throw const ApiException('A sessão mudou. Entre novamente.');
+    if (authenticated) await prefs.reload();
+    if (authenticated && (_sessionClosed || prefs.getString(_tokenKey) != token)) {
+      if (!_sessionClosed && _boundToken == token) _invalidateBoundSession();
+      throw const ApiException('A sessão mudou. Entre novamente.', 401);
     }
     if (response.statusCode == 401 && authenticated && prefs.getString(_tokenKey) == token) {
       await logout();
+      onSessionInvalidated?.call();
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       var message = 'Erro na API (${response.statusCode})';
@@ -376,6 +409,8 @@ class PacusApi {
     await prefs.remove(_draftKey);
     await prefs.setString(_tokenKey, session.token); await prefs.setString(_roleKey, session.role);
     await prefs.setString(_userIdKey, session.userId); await prefs.setString(_nameKey, session.name);
+    _boundToken = session.token;
+    _sessionClosed = false;
   }
 
   Future<Map<String, dynamic>> getMap(String path) async =>

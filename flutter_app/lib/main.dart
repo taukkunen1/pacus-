@@ -30,6 +30,9 @@ class _PacusAppState extends State<PacusApp> {
   @override
   void initState() {
     super.initState();
+    api.onSessionInvalidated = () {
+      if (mounted) setState(() => session = null);
+    };
     _restore();
   }
 

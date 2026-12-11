@@ -18,19 +18,9 @@ public class StoreServiceTests
         var pointsService = new PointsService(pointsRepo);
         var auditLogRepo = new FakeAuditLogRepository();
 
-        // Usado somente quando um item concede tempo de tela (ScreenTimeMinutes) --
-        // nenhum teste existente seta esse campo, entao esta dependencia fica ociosa
-        // ate os testes novos de "1 hora de tela" que a usam de proposito.
         var routines = new FakeDailyRoutineRepository();
-        var dailyRoutineService = new DailyRoutineService(
-            routines,
-            new FakeTaskTemplateRepository(),
-            new FakeTaskEventRepository(),
-            new PointsService(new FakePointTransactionRepository()),
-            new FakeSettingsRepository());
-
         var store = new StoreService(
-            storeRepo, pointsService, auditLogRepo, dailyRoutineService, new FakeFamilyTimezoneService());
+            storeRepo, pointsService, auditLogRepo, new FakeFamilyTimezoneService());
         return (store, storeRepo, pointsRepo, routines);
     }
 
@@ -87,7 +77,7 @@ public class StoreServiceTests
         await GivePoints(pointsRepo, familyId, 500);
 
         var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de TV", null, 100, "screen_time", null, null));
+            new CreateStoreItemRequest("Passeio em família", null, 100, "activity", null, null));
         var redemption = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
 
         var rejected = await store.RejectRedemptionAsync(familyId, redemption.Id.ToString(), familyId);
@@ -104,7 +94,7 @@ public class StoreServiceTests
         await GivePoints(pointsRepo, familyId, 500);
 
         var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de TV", null, 100, "screen_time", null, null));
+            new CreateStoreItemRequest("Passeio em família", null, 100, "activity", null, null));
         var redemption = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
 
         await store.ApproveRedemptionAsync(familyId, redemption.Id.ToString(), familyId);
@@ -138,7 +128,7 @@ public class StoreServiceTests
         await GivePoints(pointsRepo, familyId, 500);
 
         var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de TV", null, 100, "screen_time", null, null));
+            new CreateStoreItemRequest("Passeio em família", null, 100, "activity", null, null));
         var redemption = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
         await store.ApproveRedemptionAsync(familyId, redemption.Id.ToString(), familyId);
 
@@ -147,39 +137,20 @@ public class StoreServiceTests
         Assert.True(updatedItem.Active);
     }
 
-    [Fact]
-    public async Task RecompensaDeTela_NaoPodeUltrapassar60MinutosPorItem()
+    [Theory]
+    [InlineData("screen_time")]
+    [InlineData("unknown")]
+    public async Task CategoriasRetiradas_NaoPodemSerCriadas(string category)
     {
         var (store, _, _, _) = BuildSystem();
         var familyId = ObjectId.GenerateNewId();
-
         await Assert.ThrowsAsync<ValidationException>(() =>
             store.CreateItemAsync(familyId, familyId,
-                new CreateStoreItemRequest("Tempo de tela excessivo", null, 100,
-                    "screen_time", "🎮", null, ScreenTimeMinutes: 61)));
+                new CreateStoreItemRequest("Tempo de tela", null, 100,
+                    category, null, null)));
     }
 
-    [Fact]
-    public async Task RecompensasDeTelaSomadas_NaoPodemUltrapassar60MinutosNoDia()
-    {
-        var (store, _, _, _) = BuildSystem();
-        var familyId = ObjectId.GenerateNewId();
-
-        var first = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("Tela 40 min", null, 100, "screen_time", "🎮", null,
-                ScreenTimeMinutes: 40));
-        var second = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("Tela 30 min", null, 100, "screen_time", "🎮", null,
-                ScreenTimeMinutes: 30));
-
-        await store.RequestRedemptionAsync(familyId, familyId, first.Id);
-        var error = await Assert.ThrowsAsync<ValidationException>(
-            () => store.RequestRedemptionAsync(familyId, familyId, second.Id));
-
-        Assert.Contains("60 minutos por dia", error.Message);
-    }
-
-    // "1 hora de tela = 100 pontos, limite 1x resgate por dia" (pedido do dono do produto).
+    // Limite diário permanece aplicável às recompensas voluntárias não digitais.
     [Fact]
     public async Task ItemComLimiteDiario_ImpedeSegundoResgateNoMesmoDiaOperacional()
     {
@@ -188,7 +159,7 @@ public class StoreServiceTests
         await GivePoints(pointsRepo, familyId, 1000);
 
         var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de tela", null, 100, "screen_time", "🎮", null, DailyLimit: 1, ScreenTimeMinutes: 60));
+            new CreateStoreItemRequest("Passeio em família", null, 100, "activity", null, null, DailyLimit: 1));
 
         var first = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
         Assert.Equal(RedemptionStatus.Pending, first.Status);
@@ -208,7 +179,7 @@ public class StoreServiceTests
         await GivePoints(pointsRepo, familyId, 1000);
 
         var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de tela", null, 100, "screen_time", "🎮", null, DailyLimit: 1, ScreenTimeMinutes: 60));
+            new CreateStoreItemRequest("Passeio em família", null, 100, "activity", null, null, DailyLimit: 1));
 
         var first = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
         await store.RejectRedemptionAsync(familyId, first.Id.ToString(), familyId);
@@ -218,25 +189,33 @@ public class StoreServiceTests
         Assert.Equal(RedemptionStatus.Pending, second.Status);
     }
 
-    // "retire os pacus points utilizados" -- aprovar um item que concede tempo de tela
-    // credita os minutos direto no game timer do dia (mesmo mecanismo dos botoes +5/-5
-    // min do adulto em DailyRoutinesController), alem de debitar o saldo (ja coberto
-    // pelos testes acima).
     [Fact]
-    public async Task ItemComTempoDeTela_ConcedeMinutosNoGameTimerAoAprovar()
+    public async Task LegacyScreenReward_CannotBeRequestedOrApprovedButCanBeRejected()
     {
-        var (store, _, pointsRepo, routines) = BuildSystem();
-        var familyId = ObjectId.GenerateNewId();
-        await GivePoints(pointsRepo, familyId, 500);
-
-        var item = await store.CreateItemAsync(familyId, familyId,
-            new CreateStoreItemRequest("1 hora de tela", null, 100, "screen_time", "🎮", null, DailyLimit: 1, ScreenTimeMinutes: 60));
-
-        var redemption = await store.RequestRedemptionAsync(familyId, familyId, item.Id);
-        await store.ApproveRedemptionAsync(familyId, redemption.Id.ToString(), familyId);
-
-        var today = Pacus.Application.Utils.TimezoneHelper.GetOperationalDate("America/Sao_Paulo");
-        var routine = await routines.GetByUserAndDateAsync(familyId, today);
-        Assert.Equal(60, routine!.GameTimerExtraMinutes);
+        var (store, repo, pointsRepo, _) = BuildSystem();
+        var family = ObjectId.GenerateNewId();
+        await GivePoints(pointsRepo, family, 500);
+        var item = await repo.CreateItemAsync(new Pacus.Domain.Entities.StoreItem
+        {
+            Id = ObjectId.GenerateNewId(), FamilyId = family,
+            Title = "Tempo de tela antigo", Category = "screen_time",
+            Active = true, Cost = 100, LegacyScreenTimeMinutes = 30,
+        });
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            store.RequestRedemptionAsync(family, family, item.Id));
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            store.SetItemActiveAsync(family, item.Id.ToString(), true));
+        var pending = await repo.CreateRedemptionAsync(new Pacus.Domain.Entities.Redemption
+        {
+            Id = ObjectId.GenerateNewId(), FamilyId = family, StoreItemId = item.Id,
+            ItemTitle = item.Title, Cost = 100, LegacyScreenTimeMinutes = 30,
+            RequestedBy = family, Status = RedemptionStatus.Pending,
+        });
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            store.ApproveRedemptionAsync(family, pending.Id.ToString(), family));
+        Assert.Equal(500, await pointsRepo.GetBalanceAsync(family));
+        Assert.Equal(RedemptionStatus.Rejected,
+            (await store.RejectRedemptionAsync(family, pending.Id.ToString(), family)).Status);
+        Assert.Equal(500, await pointsRepo.GetBalanceAsync(family));
     }
 }

@@ -363,4 +363,36 @@ void main() {
     second.dispose();
   });
 
+  test('revoked session clears local state and notifies the app', () async {
+    SharedPreferences.setMockInitialValues({'pacus.auth.token':'old'});
+    var notified = 0;
+    final api = PacusApi(client: MockClient((_) async => http.Response('{}', 401)));
+    await api.restoreSession();
+    api.onSessionInvalidated = () => notified++;
+    await expectLater(api.getMap('/points'), throwsA(isA<ApiException>()));
+    expect(notified, 1);
+    expect(await api.restoreSession(), isNull);
+    api.dispose();
+  });
+
+  test('another tab changing account cannot expose its data in the old app', () async {
+    SharedPreferences.setMockInitialValues({'pacus.auth.token':'old'});
+    var calls = 0;
+    var notified = 0;
+    final api = PacusApi(client: MockClient((_) async {
+      calls++;
+      return http.Response('{}', 200);
+    }));
+    await api.restoreSession();
+    api.onSessionInvalidated = () => notified++;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('pacus.auth.token', 'new');
+    await expectLater(api.getMap('/points'), throwsA(isA<ApiException>()));
+    expect(calls, 0);
+    expect(notified, 1);
+    await api.logout();
+    expect(prefs.getString('pacus.auth.token'), 'new');
+    api.dispose();
+  });
+
 }

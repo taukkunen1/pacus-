@@ -22,6 +22,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<Map<String, dynamic>> tasks = [];
   bool loading = true;
   String? error;
+  bool _revoking = false;
+
+  Future<void> _revokeSessions() async {
+    if (_revoking) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Encerrar todas as sessões?'),
+      content: const Text('Todos os aparelhos deste perfil precisarão entrar novamente. Seus dados e pontos serão preservados.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Encerrar sessões')),
+      ],
+    ));
+    if (confirmed != true || !mounted) return;
+    setState(() => _revoking = true);
+    try {
+      await widget.api.revokeAllSessions();
+      if (mounted) await widget.onLogout();
+    } catch (e) {
+      _snack('Não foi possível confirmar o encerramento: $e');
+    } finally {
+      if (mounted) setState(() => _revoking = false);
+    }
+  }
 
   @override void initState() { super.initState(); _load(); }
 
@@ -489,7 +512,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 18),
           FilledButton.tonalIcon(onPressed: _newRecovery, icon: const Icon(Icons.password), label: const Text('Gerar novo código de recuperação')),
           const SizedBox(height: 10),
-          OutlinedButton.icon(onPressed: widget.onLogout, icon: const Icon(Icons.logout), label: const Text('Sair da conta')),
+          OutlinedButton.icon(onPressed: _revoking ? null : _revokeSessions, icon: const Icon(Icons.security_outlined), label: const Text('Encerrar sessões deste perfil')),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(onPressed: _revoking ? null : widget.onLogout, icon: const Icon(Icons.logout), label: const Text('Sair da conta')),
         ],
       ),
     ),

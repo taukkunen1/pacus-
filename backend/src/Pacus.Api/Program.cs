@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -117,6 +118,31 @@ builder.Services
 
                 ClockSkew = TimeSpan.FromMinutes(1)
             };
+        // One indexed user lookup per authenticated request: durable revocation
+        // across machines/restarts, including legacy tokens and deleted accounts.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                var subject = principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                    ?? principal?.FindFirst("sub")?.Value;
+                var version = principal?.FindFirst("session_version")?.Value;
+                if (!ObjectId.TryParse(subject, out var id) || string.IsNullOrEmpty(version))
+                {
+                    context.Fail("Sessão expirada. Entre novamente.");
+                    return;
+                }
+
+                var users = context.HttpContext.RequestServices.GetRequiredService<IUserRepository>();
+                var user = await users.GetByIdAsync(id);
+                var role = principal?.FindFirst(ClaimTypes.Role)?.Value ?? principal?.FindFirst("role")?.Value;
+                if (user is null || version != (user.SessionVersion ?? "initial")
+                    || principal?.FindFirst("familyId")?.Value != user.FamilyId.ToString()
+                    || !string.Equals(role, user.Role.ToString(), StringComparison.OrdinalIgnoreCase))
+                    context.Fail("Sessão expirada. Entre novamente.");
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

@@ -1,5 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Pacus.Application.DTOs;
 
+// Reject obsolete fields rather than silently accepting them as a normal reward.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record CreateStoreItemRequest(
     string Title,
     string? Description,
@@ -7,8 +11,7 @@ public record CreateStoreItemRequest(
     string Category,
     string? Icon,
     int? Stock,
-    int? DailyLimit = null,
-    int? ScreenTimeMinutes = null
+    int? DailyLimit = null
 );
 
 public record RequestRedemptionRequest(string StoreItemId);
@@ -26,7 +29,6 @@ public record StoreItemResponse(
     bool Active,
     int? Stock,
     int? DailyLimit,
-    int? ScreenTimeMinutes,
     string CreatedBy,
     DateTime CreatedAt,
     DateTime UpdatedAt

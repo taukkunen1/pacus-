@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Pacus.Application.DTOs;
+using Pacus.Application.Interfaces;
 using Pacus.Application.Services;
 
 namespace Pacus.Api.Controllers;
@@ -14,6 +15,15 @@ public class AuthController : ControllerBase
     private readonly IAuthService _authService;
 
     public AuthController(IAuthService authService) => _authService = authService;
+
+    [Authorize]
+    [HttpPost("revoke-sessions")]
+    public async Task<IActionResult> RevokeSessions([FromServices] IUserRepository users,
+        [FromServices] ICurrentUserService currentUser)
+    {
+        await users.RevokeSessionsAsync(currentUser.UserId);
+        return NoContent();
+    }
 
     // Os try/catch abaixo continuam de proposito (ver Pacus.Api.Middleware.
     // AppExceptionHandler pro tratamento padrao do resto da API, achado #1 da

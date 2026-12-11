@@ -28,9 +28,7 @@ public class Settings
     public List<GrowthStageConfig> GrowthStages { get; set; } = new();
     public ChildPermissions ChildPermissions { get; set; } = new();
 
-    // Trava das tarefas da manha: ao concluir todas, libera um cronometro de
-    // tempo de jogo. Desligado por padrao para toda familia — so quem ativa
-    // explicitamente (painel do adulto) tem essa mecanica.
+    // Cronômetro independente, opcional e não condicionado a tarefas ou pontos.
     public bool GameTimerEnabled { get; set; } = false;
     public int GameTimerMinutes { get; set; } = 120;
 

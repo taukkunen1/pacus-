@@ -44,7 +44,6 @@ public class TaskValidationTests
     }
 
     [Theory]
-    [InlineData(0)]
     [InlineData(-1)]
     [InlineData(-10)]
     [InlineData(-11)]
@@ -55,6 +54,7 @@ public class TaskValidationTests
     }
 
     [Theory]
+    [InlineData(0)]
     [InlineData(1)]
     [InlineData(10)]
     public void ValidatePoints_DentroDaFaixa_NaoLancaExcecao(int points)

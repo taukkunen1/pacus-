@@ -55,9 +55,8 @@ produto parecer ir nessa direção.
   autonomia da criança e o vínculo com a rotina, não só por conveniência técnica ou do
   adulto.
 - **Nunca implementar mecânica de "sequência de dias" com perda visível ao quebrar**
-  (ex.: contador de streak que reseta e é mostrado de volta a zero). A pesquisa sobre
-  streaks em apps (mesmo mecanismo do Snapchat) liga esse padrão a uso compulsivo e
-  ansiedade em adolescentes — contradiz diretamente o "sem punição" deste documento,
+  (ex.: contador de streak que reseta e é mostrado de volta a zero). O risco de prolongar engajamento por desenho persuasivo, discutido pela AAP
+  (2026), é incompatível com o objetivo de apoiar autonomia — contradiz diretamente o "sem punição" deste documento,
   mesmo sendo tecnicamente só "ausência de recompensa". Se algum dia fizer sentido
   reconhecer consistência ao longo do tempo, fazer isso sem contador que possa "quebrar"
   (ex.: um total acumulado que só cresce, nunca zera).
@@ -68,15 +67,20 @@ produto parecer ir nessa direção.
 - Ao pontuar uma tarefa nova, cuidado com o **efeito de supergratificação**
   (overjustification — Lepper, Greene & Nisbett 1973): recompensar demais uma atividade
   que a criança já faria por prazer próprio (ex.: uma tarefa criativa) pode reduzir o
-  interesse genuíno nela. Na conta real de hoje isso já está calibrado na direção certa
-  sem ter sido pensado assim — tarefas repetitivas/de manutenção (escovar dente, beber
-  água) valem pouco (1 PP) e tarefas que já são recompensadoras por si (Momento
-  Criativo, desafios) valem mais (3-4 PP). Manter esse padrão ao criar tarefas novas:
-  pontuação alta não é prêmio por "tarefa importante", é compensação por esforço que a
-  criança não faria sozinha de bom grado.
+  interesse genuíno nela. Não recomendar pontos mais altos para atividades que já
+  são prazerosas por si mesmas. Usar reconhecimento informativo, escolha real e
+  recompensas opcionais e moderadas; nunca condicionar alimentação, descanso, afeto,
+  necessidades básicas ou acesso ao apoio a pontos. Não converter a pontuação em
+  avaliação de valor pessoal. Rever os incentivos em conjunto com a família e
+  reduzir gradualmente a dependência de recompensas externas.
+  Referência: Deci, Koestner e Ryan (1999), https://pubmed.ncbi.nlm.nih.gov/10589297/.
 - A **terceira necessidade da Teoria da Autodeterminação** (relatedness — vínculo com
   outra pessoa, não só autonomia e competência) tem uma feature dedicada desde
   2026-09-01: a reação pessoal do adulto sobre o dia (`DailyRoutine.Reaction`, ver
   `flutter_app/lib/screens/home_screen.dart`). É vínculo, não recompensa — por isso não gera Pacus Points e não
   é obrigatória. Hoje só numa direção (adulto → criança); abrir para os dois lados é
   uma extensão natural, não decidida ainda.
+
+## Limites da evidência
+
+PACUS é uma ferramenta de organização familiar, não tratamento médico ou psicológico. A fundamentação em estudos de autonomia e reforço não comprova eficácia clínica específica do aplicativo. Evitar promessas de reduzir ansiedade ou tratar transtornos sem avaliação apropriada. Priorizar o bem-estar, a possibilidade de parar e atividades fora da tela.

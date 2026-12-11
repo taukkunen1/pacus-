@@ -24,6 +24,8 @@ RUN groupadd --system --gid 10001 pacus && useradd --system --uid 10001 --gid pa
 USER pacus
 
 # O Kestrel escuta em $PORT (8080 por padrao, sem exigir root).
+ARG PACUS_RELEASE=unknown
+ENV PACUS_RELEASE=$PACUS_RELEASE
 ENV PORT=8080
 EXPOSE 8080
 

@@ -111,8 +111,7 @@ public class FamilyController : ControllerBase
         if (string.IsNullOrEmpty(adult.FamilyCode))
         {
             adult.FamilyCode = await GenerateUniqueFamilyCodeAsync();
-            adult.UpdatedAt = DateTime.UtcNow;
-            await _userRepository.UpdateAsync(adult);
+            await _userRepository.UpdateFamilyCodeForFamilyAsync(adult.FamilyId, adult.FamilyCode);
         }
 
         var now = DateTime.UtcNow;

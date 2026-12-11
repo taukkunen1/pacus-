@@ -16,6 +16,7 @@ class PacusApi {
   static const _tokenKey = 'pacus.auth.token', _roleKey = 'pacus.auth.role', _userIdKey = 'pacus.auth.userId', _nameKey = 'pacus.auth.name';
   static const _routineCacheKey = 'pacus.today.cache.v1';
   final http.Client _client;
+  final _inflightGets = <String, Future<http.Response>>{};
   Future<void> _routineTail = Future<void>.value();
 
   // Serialize routine work across HomeScreen instances (including tab changes).
@@ -43,6 +44,7 @@ class PacusApi {
   }
 
   Future<void> logout() async {
+    _inflightGets.clear();
     final prefs = await SharedPreferences.getInstance();
     for (final key in [_tokenKey, _roleKey, _userIdKey, _nameKey, _routineCacheKey]) { await prefs.remove(key); }
   }
@@ -161,15 +163,19 @@ class PacusApi {
     if (expectedToken != null && token != expectedToken) {
       throw const ApiException('A sessão mudou. Entre novamente.');
     }
-    final headers = <String, String>{'Content-Type': 'application/json', if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token'};
+    final headers = <String, String>{
+      if (body != null) 'Content-Type': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
     final uri = Uri.parse('$baseUrl$path');
     final encoded = body == null ? null : jsonEncode(body);
+    if (method != 'GET') _inflightGets.clear();
     late http.Response response;
     switch (method) {
       case 'POST': response = await _client.post(uri, headers: headers, body: encoded); break;
       case 'PUT': response = await _client.put(uri, headers: headers, body: encoded); break;
       case 'DELETE': response = await _client.delete(uri, headers: headers, body: encoded); break;
-      default: response = await _client.get(uri, headers: headers);
+      default: response = await _getResponse(uri, headers, token, path);
     }
     if (response.statusCode == 401 && authenticated && prefs.getString(_tokenKey) == token) {
       await logout();
@@ -186,7 +192,27 @@ class PacusApi {
     return jsonDecode(utf8.decode(response.bodyBytes));
   }
 
+  // Share concurrent read-only requests, not writes or routine reads (which
+  // can close a day). No response is retained after the request completes.
+  Future<http.Response> _getResponse(Uri uri, Map<String, String> headers,
+      String? token, String path) async {
+    final safe = path == '/chat/unread-count' || path == '/store/redemptions/pending' ||
+        path == '/points/balance' || path == '/chat/messages';
+    if (!safe) return _client.get(uri, headers: headers).timeout(const Duration(seconds: 45));
+    final key = '${token ?? ''}|$path';
+    final existing = _inflightGets[key];
+    if (existing != null) return existing;
+    final pending = _client.get(uri, headers: headers).timeout(const Duration(seconds: 45));
+    _inflightGets[key] = pending;
+    try {
+      return await pending;
+    } finally {
+      if (identical(_inflightGets[key], pending)) _inflightGets.remove(key);
+    }
+  }
+
   Future<void> _persistSession(AuthSession session) async {
+    _inflightGets.clear();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_routineCacheKey);
     await prefs.setString(_tokenKey, session.token); await prefs.setString(_roleKey, session.role);

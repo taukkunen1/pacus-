@@ -65,14 +65,16 @@ public class ChatController : ControllerBase
             _currentUser.FamilyId,
             _currentUser.UserId);
 
-        var count = await _chatRepository.CountUnreadAsync(
+        var unreadTask = _chatRepository.CountUnreadAsync(
             _currentUser.FamilyId,
             _currentUser.UserId,
             readState?.LastReadMessageId);
-
-        var pendingRequests = _currentUser.Role == UserRole.Adult
-            ? await _chatRepository.CountPendingRequestsAsync(_currentUser.FamilyId)
-            : 0;
+        var pendingTask = _currentUser.Role == UserRole.Adult
+            ? _chatRepository.CountPendingRequestsAsync(_currentUser.FamilyId)
+            : Task.FromResult(0L);
+        await Task.WhenAll(unreadTask, pendingTask);
+        var count = await unreadTask;
+        var pendingRequests = await pendingTask;
 
         return Ok(new
         {

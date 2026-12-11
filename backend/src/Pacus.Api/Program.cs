@@ -5,6 +5,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
@@ -89,8 +90,18 @@ builder.Services.Configure<JwtSettings>(options =>
         ?? "pacus-clients";
 });
 
+var browserSessionMode = BrowserSessionService.Mode(builder.Configuration);
+builder.Services.AddScoped<BrowserSessionService>();
 builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddAuthentication("PacusAuth")
+    .AddPolicyScheme("PacusAuth", "PACUS authentication", options =>
+    {
+        options.ForwardDefaultSelector = context =>
+            browserSessionMode == "required" || BrowserSessionService.HasClientHeader(context.Request) ||
+            context.Request.Cookies.ContainsKey(BrowserSessionService.CookieName)
+                ? BrowserSessionService.Scheme : JwtBearerDefaults.AuthenticationScheme;
+    })
+    .AddScheme<AuthenticationSchemeOptions, BrowserSessionHandler>(BrowserSessionService.Scheme, _ => { })
     .AddJwtBearer(options =>
     {
         options.TokenValidationParameters =
@@ -324,10 +335,11 @@ builder.Services.AddCors(options =>
         configuredOrigins);
 
     options.AddDefaultPolicy(policy =>
-        policy.WithOrigins(origins)
-            .AllowAnyHeader()
-            .AllowAnyMethod()
-            .SetPreflightMaxAge(TimeSpan.FromMinutes(10)));
+    {
+        policy.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()
+            .SetPreflightMaxAge(TimeSpan.FromMinutes(10));
+        if (browserSessionMode != "off") policy.AllowCredentials();
+    });
 });
 
 var app = builder.Build();
@@ -355,7 +367,9 @@ using (var migrationScope = app.Services.CreateScope())
         });
     var waterIndexTask = mongo.WaterIntakes.Indexes.CreateOneAsync(waterEventIndex);
     var loginIndexTask = MongoLoginAttemptTracker.EnsureExpiryIndexAsync(mongo);
-    await Task.WhenAll(ledgerTask, waterIndexTask, loginIndexTask);
+    var browserIndexTask = browserSessionMode == "off" ? Task.CompletedTask
+        : BrowserSessionService.EnsureExpiryIndexAsync(mongo);
+    await Task.WhenAll(ledgerTask, waterIndexTask, loginIndexTask, browserIndexTask);
     var migrated = await ledgerTask;
     if (migrated > 0)
         app.Logger.LogInformation("Backfilled source references for {Count} point transactions.", migrated);

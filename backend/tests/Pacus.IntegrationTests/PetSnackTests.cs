@@ -84,6 +84,18 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
                 "Bearer",
                 token);
         const string feed = "/api/v1/pacus/feed";
+        const string choose = "/api/v1/pacus/egg/";
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(choose + "invalid", new { })).StatusCode);
+        var choices = await Task.WhenAll(client.PostAsJsonAsync(choose + "dragon", new { }),
+            client.PostAsJsonAsync(choose + "duck", new { }));
+        var winner = Assert.Single(choices.Where(x => x.IsSuccessStatusCode));
+        Assert.Single(choices.Where(x => x.StatusCode == HttpStatusCode.Conflict));
+        var initial = await winner.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0m, initial.GetProperty("balance").GetDecimal());
+        var third = initial.GetProperty("companion");
+        Assert.Equal(0, third.GetProperty("totalClosedDays").GetInt32());
+        var retry = await client.PostAsJsonAsync(choose + third.GetProperty("species").GetString(), new { });
+        retry.EnsureSuccessStatusCode();
         var egg = await client.PostAsJsonAsync(feed, new { });
         Assert.Equal(HttpStatusCode.BadRequest, egg.StatusCode);
         (await client.PutAsJsonAsync("/api/v1/pacus/me/state",
@@ -97,6 +109,9 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
             response.EnsureSuccessStatusCode();
             var result = await response.Content.ReadFromJsonAsync<JsonElement>();
             Assert.True(result.GetProperty("fedToday").GetBoolean());
+            Assert.InRange(result.GetProperty("satietySeconds").GetInt32(), 86000, 86400);
+            Assert.Equal(third.GetProperty("species").GetString(),
+                result.GetProperty("companion").GetProperty("species").GetString());
             Assert.Equal(4.9m, result.GetProperty("balance").GetDecimal());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("animal").ValueKind);
         }

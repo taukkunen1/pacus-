@@ -102,22 +102,41 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
             new { stage = "Adult", totalClosedDays = 47 })).EnsureSuccessStatusCode();
         Assert.False((await client.PostAsJsonAsync(feed, new { })).IsSuccessStatusCode);
         (await client.PostAsJsonAsync("/api/v1/points/adjust", new { balance = 5 })).EnsureSuccessStatusCode();
-        var responses = await Task.WhenAll(client.PostAsJsonAsync(feed, new { }),
-            client.PostAsJsonAsync(feed, new { }));
+        var snapshot = await client.GetFromJsonAsync<JsonElement>("/api/v1/pacus/companions/turtle");
+        var date = snapshot.GetProperty("mealDay").GetString();
+        Assert.Equal(0, snapshot.GetProperty("mealsServed").GetInt32());
+        var first = $"{feed}?day={date}&portion=1";
+        var second = $"{feed}?day={date}&portion=2";
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(second, new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(feed + "?day=2000-01-01", new { })).StatusCode);
+        var responses = await Task.WhenAll(client.PostAsJsonAsync(first, new { }),
+            client.PostAsJsonAsync(first, new { }));
         foreach (var response in responses)
         {
             response.EnsureSuccessStatusCode();
             var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(1, result.GetProperty("mealsServed").GetInt32());
             Assert.True(result.GetProperty("fedToday").GetBoolean());
-            Assert.InRange(result.GetProperty("satietySeconds").GetInt32(), 86000, 86400);
+            Assert.InRange(result.GetProperty("satietySeconds").GetInt32(), 42500, 43200);
             Assert.Equal(third.GetProperty("species").GetString(),
                 result.GetProperty("companion").GetProperty("species").GetString());
             Assert.Equal(4.9m, result.GetProperty("balance").GetDecimal());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("animal").ValueKind);
         }
+        var seconds = await Task.WhenAll(client.PostAsJsonAsync(second, new { }),
+            client.PostAsJsonAsync(second, new { }));
+        foreach (var response in seconds)
+        {
+            response.EnsureSuccessStatusCode();
+            var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(2, data.GetProperty("mealsServed").GetInt32());
+            Assert.Equal(4.8m, data.GetProperty("balance").GetDecimal());
+        }
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await client.PostAsJsonAsync(feed + "?portion=3", new { })).StatusCode);
         var state = await client.GetFromJsonAsync<JsonElement>("/api/v1/pacus/me/state");
         Assert.Equal(47, state.GetProperty("totalClosedDays").GetInt32());
         var wallet = await client.GetFromJsonAsync<JsonElement>("/api/v1/points");
-        Assert.Equal(4.9m, wallet.GetProperty("balance").GetDecimal());
+        Assert.Equal(4.8m, wallet.GetProperty("balance").GetDecimal());
     }
 }

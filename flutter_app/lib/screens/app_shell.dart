@@ -35,6 +35,7 @@ class PacusShell extends StatefulWidget {
 
 class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
   int index = 0;
+  bool _notice = true;
   int storePending = 0;
   int chatUnread = 0;
   bool refreshingBadges = false;
@@ -122,7 +123,10 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
   }
 
   void _selectTab(int value) {
-    setState(() => index = value);
+    setState(() {
+      index = value;
+      if (tabs[value].label == 'PACUS') _notice = false;
+    });
     _refreshBadges();
   }
 
@@ -183,7 +187,21 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
       items: [for (final tab in items) PacusNavItem(tab.label, tab.icon, badge: tab.badge)],
       index: index, onSelected: _selectTab,
       themeMode: widget.themeMode, onThemeChanged: widget.onThemeChanged,
-      body: items[index].screen,
+      body: Column(children: [
+        if (_notice && index == 0)
+          SafeArea(bottom: false, child: Material(
+            color: Theme.of(context).colorScheme.secondaryContainer,
+            child: ListTile(
+              leading: const Icon(Icons.egg_outlined),
+              title: const Text('OLHA A PÁGINA PACUS'),
+              subtitle: const Text('Escolha um novo ovo e veja quando seus bichinhos vão sentir fome.'),
+              onTap: () => _selectTab(items.indexWhere((tab) => tab.label == 'PACUS')),
+              trailing: IconButton(icon: const Icon(Icons.close), tooltip: 'Fechar aviso',
+                  onPressed: () => setState(() => _notice = false)),
+            ),
+          )),
+        Expanded(child: items[index].screen),
+      ]),
     );
   }
 }
@@ -195,4 +213,3 @@ class _TabSpec {
   final Widget screen;
   final int badge;
 }
-

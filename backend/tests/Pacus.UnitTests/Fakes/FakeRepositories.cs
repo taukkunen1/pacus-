@@ -380,6 +380,10 @@ public class FakePointTransactionRepository
     public Task<PointTransaction?> GetByIdForFamilyAsync(ObjectId familyId, ObjectId id) =>
         Task.FromResult(Transactions.FirstOrDefault(entry => entry.FamilyId == familyId && entry.Id == id));
 
+    public Task<PointTransaction?> LastMealAsync(ObjectId familyId) =>
+        Task.FromResult(Transactions.Where(x => x.FamilyId == familyId && x.SourceType == "pet-food")
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefault());
+
     public Task<decimal> GetBalanceAsync(
         ObjectId userId) =>
         Task.FromResult(

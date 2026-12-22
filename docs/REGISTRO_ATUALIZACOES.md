@@ -1,5 +1,11 @@
 # Registro de atualizações
 
+## 2026-12-22 — Meus lembretes e nomes dos pets
+
+- Avisos opcionais do perfil infantil no navegador ativo, sem notificações externas. Mensagem, horário e redução são locais. A rotina privada e o diário continuam em memória.
+- Relato voluntário antes do horário reduz a frequência após 3, 6 e 9 dias distintos. Pausa e retomada sem perda de pontos.
+- Nomes por família para pets já existentes. Alteração isolada sem custo nem mudança de idade. Testes de frequência, edição e adoção.
+
 ## 2026-12-22 — Dois lanches por dia
 
 - Duas porções compartilhadas de 0,1 PP por dia operacional. O novo contador começa em zero sem apagar nem estornar lançamentos antigos. Saciedade de 12 horas desde o último lanche, sem intervalo obrigatório.

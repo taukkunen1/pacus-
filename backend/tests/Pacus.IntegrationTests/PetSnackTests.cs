@@ -5,6 +5,19 @@ using System.Text.Json;
 namespace Pacus.IntegrationTests;
 public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
 {
+    [Fact]
+    public void LegacyIntegerEntriesRemainReadable()
+    {
+        var map = MongoDB.Bson.Serialization.BsonClassMap.LookupClassMap(typeof(Pacus.Domain.Entities.PointTransaction));
+        var old = new MongoDB.Bson.BsonDocument {
+            { map.GetMemberMap("Points").ElementName, 5 },
+            { map.GetMemberMap("BalanceAfter").ElementName, 12 }
+        };
+        var entry = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Pacus.Domain.Entities.PointTransaction>(old);
+        Assert.Equal(5m, entry.Points);
+        Assert.Equal(12m, entry.BalanceAfter);
+    }
+
     private readonly MongoIntegrationFixture _mongo;
     public PetSnackTests(MongoIntegrationFixture mongo)
     {

@@ -1,5 +1,10 @@
 # Registro de atualizações
 
+## 2026-12-22 — Dois lanches por dia
+
+- Duas porções compartilhadas de 0,1 PP por dia operacional. O novo contador começa em zero sem apagar nem estornar lançamentos antigos. Saciedade de 12 horas desde o último lanche, sem intervalo obrigatório.
+- Cada porção tem chave própria por família e dia. Testes HTTP cobrem reenvio concorrente, troca de dia, ordem das porções e bloqueio da terceira. A tela mantém o limite antigo até a atualização da API.
+
 ## 2026-12-22 — Ovo à escolha e saciedade
 
 - Um ovo gratuito por família, com confirmação e início na data operacional da escolha. O registro de custo zero usa o bloqueio da carteira e não substitui as adoções existentes.

@@ -14,7 +14,7 @@ public class ActivityController : ControllerBase
 {
     private sealed record TimelineItem(
         DateTime At, string Kind, string Action, string Title,
-        string? Details, string ActorRole, int? Delta);
+        string? Details, string ActorRole, decimal? Delta);
     private readonly IAuditLogRepository _auditLogs;
     private readonly IPointTransactionRepository _points;
     private readonly IPacusGrowthRepository _growth;

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'personal_routine.dart';
 import '../api.dart';
 import '../brand.dart';
 import '../models.dart';
@@ -936,6 +937,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (!widget.session.isAdult) ...[
+                    ListTile(
+                      leading: const Icon(Icons.lock_outline),
+                      title: const Text('Modo individual'),
+                      subtitle: const Text('Planejar e marcar só nesta sessão • Diário de bordo'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context, rootNavigator: true).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PersonalRoutine(tasks: r.tasks),
+                        ),
+                      ),
+                    ),
+                    const Divider(),
+                    const Text('Lista compartilhada com a família'),
+                  ],
                   if (error != null) ...[
                     MaterialBanner(content: Text(error!), actions: [TextButton(onPressed: () => setState(() => error = null), child: const Text('Fechar'))]),
                     const SizedBox(height: 12),

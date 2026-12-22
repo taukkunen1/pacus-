@@ -8,6 +8,8 @@ public class Pacus
     public ObjectId Id { get; set; }
     public ObjectId FamilyId { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string? TurtleName { get; set; }
+    public string? CompanionName { get; set; }
     public string Species { get; set; } = string.Empty;
     public DateTime BirthDate { get; set; }
     public PacusStage Stage { get; set; }

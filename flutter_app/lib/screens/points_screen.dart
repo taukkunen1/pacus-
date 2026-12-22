@@ -28,7 +28,7 @@ class _PointsScreenState extends State<PointsScreen> {
   @override void initState() { super.initState(); _load(reset: true); }
 
   Future<void> _adjustBalance() async {
-    final balanceController = TextEditingController(text: (balance?['balance'] ?? 0).toString());
+    final balanceController = TextEditingController(text: ((balance?['balance'] as num?) ?? 0).ceil().toString());
     final reasonController = TextEditingController();
     final payload = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -132,7 +132,7 @@ class _PointsScreenState extends State<PointsScreen> {
               contentPadding: EdgeInsets.zero,
               title: Text((t['taskTitle'] ?? t['reason'] ?? t['type'] ?? 'Movimentação').toString(), style: const TextStyle(fontWeight: FontWeight.w700)),
               subtitle: Text(t['date']?.toString() ?? ''),
-              trailing: Text((((t['points'] as num?)?.toInt() ?? 0) > 0 ? '+' : '') + (t['points'] ?? 0).toString() + ' PP', style: const TextStyle(fontWeight: FontWeight.w900)),
+              trailing: Text((((t['points'] as num?)?.toInt() ?? 0) > 0 ? '+' : '') + (t['points'] ?? 0).toString().replaceAll('.', ',') + ' PP', style: const TextStyle(fontWeight: FontWeight.w900)),
             ),
           if (page < totalPages) OutlinedButton(onPressed: loading ? null : () { page++; _load(); }, child: const Text('Carregar mais')),
         ],

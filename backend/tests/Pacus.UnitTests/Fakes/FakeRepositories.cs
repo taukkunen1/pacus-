@@ -482,6 +482,14 @@ public class FakePacusRepository
         return Task.FromResult(pacus);
     }
 
+    public async Task SetPetNameAsync(ObjectId familyId, string pet, string name)
+    {
+        var current = (await GetByFamilyIdAsync(familyId))!;
+        if (pet == "axolotl") current.Name = name;
+        else if (pet == "turtle") current.TurtleName = name;
+        else current.CompanionName = name;
+    }
+
     public Task UpdateAsync(
         Pacus.Domain.Entities.Pacus pacus)
     {

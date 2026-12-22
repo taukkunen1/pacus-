@@ -12,7 +12,7 @@ public class PointsService : IPointsService
     public PointsService(IPointTransactionRepository pointTransactionRepository) =>
         _pointTransactionRepository = pointTransactionRepository;
 
-    public Task<int> GetBalanceAsync(ObjectId userId) =>
+    public Task<decimal> GetBalanceAsync(ObjectId userId) =>
         _pointTransactionRepository.GetBalanceAsync(userId);
 
     public async Task RecordAsync(

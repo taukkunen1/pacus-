@@ -5,7 +5,7 @@ namespace Pacus.Application.Services;
 
 public interface IPointsService
 {
-    Task<int> GetBalanceAsync(ObjectId userId);
+    Task<decimal> GetBalanceAsync(ObjectId userId);
 
     // date e a data operacional (YYYY-MM-DD) da transacao. dailyRoutineId e nulo para
     // transacoes que nao pertencem a um dia especifico (ex. Redemption — gasto na loja).

@@ -26,12 +26,13 @@ public class PointTransactionRepository : IPointTransactionRepository
         return await session.WithTransactionAsync(async (handle, cancellationToken) =>
         {
             // Serialize family purchases, including existing store redemptions.
-            await _context.Pacus.UpdateOneAsync(handle,
+            var lockResult = await _context.Pacus.UpdateOneAsync(handle,
                 pet => pet.FamilyId == transaction.FamilyId,
                 Builders<Domain.Entities.Pacus>.Update.Inc(pet => pet.WalletSpendVersion, 1),
                 cancellationToken: cancellationToken);
 
-            if (transaction.SourceType == "pet")
+            if (lockResult.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
+            if (transaction.SourceType is "pet" or "pet-food")
             {
                 var existing = await _context.PointTransactions
                     .Find(handle, entry => entry.Id == transaction.Id &&
@@ -62,7 +63,7 @@ public class PointTransactionRepository : IPointTransactionRepository
             .Match(t => t.FamilyId == familyId && t.TaskId == taskId &&
                 (t.Type == PointTransactionType.Award || t.Type == PointTransactionType.Reversal))
             .Group(t => 1, g => new { Total = g.Sum(t => t.Points) }).FirstOrDefaultAsync();
-        return reward?.Total ?? 0;
+        return checked((int)(reward?.Total ?? 0));
     }
 
     public async Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, UserRole role,
@@ -102,7 +103,7 @@ public class PointTransactionRepository : IPointTransactionRepository
         }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
     }
 
-    public async Task<int> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
+    public async Task<decimal> IncreaseBalanceToAsync(ObjectId familyId, ObjectId actorId, int target, string date, string? reason)
     {
         using var session = await _context.Database.Client.StartSessionAsync();
         return await session.WithTransactionAsync(async (handle, ct) =>
@@ -127,7 +128,7 @@ public class PointTransactionRepository : IPointTransactionRepository
             {
                 Id = id, FamilyId = familyId, Date = date, TaskId = "manual-adjustment",
                 TaskTitle = "Acréscimo manual de saldo", Type = PointTransactionType.Adjustment,
-                SourceType = "adjustment", SourceId = id.ToString(), Points = (int)delta,
+                SourceType = "adjustment", SourceId = id.ToString(), Points = delta,
                 BalanceAfter = target, ActorId = actorId, ActorRole = UserRole.Adult,
                 CreatedAt = now, Reason = reason ?? "Acréscimo manual de saldo"
             }, cancellationToken: ct);
@@ -138,7 +139,7 @@ public class PointTransactionRepository : IPointTransactionRepository
                 Details = $"Saldo: {current} -> {target} (delta {delta}, motivo: {reason ?? "nao informado"})",
                 ActorId = actorId, ActorRole = UserRole.Adult, CreatedAt = now
             }, cancellationToken: ct);
-            return target;
+            return (decimal)target;
         }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
     }
 
@@ -184,7 +185,7 @@ public class PointTransactionRepository : IPointTransactionRepository
     // trazer milhares de documentos so pra calcular um numero, numa chamada que
     // acontece a cada conclusao de tarefa e a cada consulta de saldo. Agrega no
     // proprio Mongo ($match + $group/$sum): so o total viaja pela rede.
-    public async Task<int> GetBalanceAsync(ObjectId userId)
+    public async Task<decimal> GetBalanceAsync(ObjectId userId)
     {
         var result = await _context.PointTransactions
             .Aggregate()

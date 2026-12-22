@@ -78,7 +78,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final kind = item['kind']?.toString() ?? 'audit';
-                          final delta = (item['delta'] as num?)?.toInt();
+                          final delta = item['delta'] as num?;
                           final details = item['details']?.toString();
                           return ListTile(
                             leading: CircleAvatar(child: Icon(_icon(kind))),
@@ -91,7 +91,7 @@ class _ActivityScreenState extends State<ActivityScreen> {
                             trailing: delta == null
                                 ? null
                                 : Text(
-                                    '${delta > 0 ? '+' : ''}$delta PP',
+                                    '${delta > 0 ? '+' : ''}${delta.toString().replaceAll('.', ',')} PP',
                                     style: const TextStyle(fontWeight: FontWeight.w800),
                                   ),
                           );

@@ -23,8 +23,10 @@ public class PointTransaction
     public string SourceType { get; set; } = string.Empty;
     public string SourceId { get; set; } = string.Empty;
     // Delta assinado: Award positivo, Reversal/Redemption negativo, Adjustment +/-
-    public int Points { get; set; }
-    public int BalanceAfter { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal Points { get; set; }
+    [BsonRepresentation(BsonType.Decimal128)]
+    public decimal BalanceAfter { get; set; }
     public string? Reason { get; set; }
     public ObjectId ActorId { get; set; }
     public UserRole ActorRole { get; set; }

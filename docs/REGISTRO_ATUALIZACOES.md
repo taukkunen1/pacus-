@@ -1,5 +1,11 @@
 # Registro de atualizações
 
+## 2026-12-22 — Bichinhos e lanche compartilhado
+
+- A tela usa a fase salva do axolote e os dias da tartaruga desde a adoção. Não altera os registros de crescimento. Animação pausável com opção de movimento reduzido.
+- Lanche opcional de 0,1 PP para a família por dia operacional. Débito transacional com identificador estável. Pontos e saldo usam Decimal128 compatível com os inteiros já gravados. Publicar a API antes do cliente. Versões antigas da API com leitura inteira não devem processar lançamentos fracionários.
+- Testes de leitura de BSON legado, saldo, idade e pedidos simultâneos. A validação em CI usa contas de teste, sem acessar dados de produção.
+
 ## 2026-12-22 — Modo individual
 
 - Entrada na rotina infantil. Ordem, marcas, planos e motivos existem só na sessão. O diário mostra as respostas escolhidas presencialmente. Não há sincronização nem pontos privados. A lista familiar permanece independente.

@@ -40,7 +40,7 @@ public class PointsController : ControllerBase
     {
         var balance = await _pointsService.GetBalanceAsync(_currentUser.FamilyId);
         var rate = await GetPointToBrlRateAsync();
-        return Ok(new { balance, brl = balance * rate });
+        return Ok(new { balance, brl = balance * (decimal)rate });
     }
 
     // Paginado (achado #4 da auditoria de API de 2026-09-01 -- ver docs/ESTADO_ATUAL.md):
@@ -75,7 +75,7 @@ public class PointsController : ControllerBase
             _currentUser.FamilyId, _currentUser.UserId, request.Balance,
             TimezoneHelper.GetOperationalDate(timezone), request.Reason);
         var rate = await GetPointToBrlRateAsync();
-        return Ok(new { balance, brl = balance * rate });
+        return Ok(new { balance, brl = balance * (decimal)rate });
     }
 
     // Antes este valor estava fixo (0.05) direto nos dois endpoints acima, ignorando

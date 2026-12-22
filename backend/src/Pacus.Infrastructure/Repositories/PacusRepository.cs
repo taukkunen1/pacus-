@@ -21,6 +21,20 @@ public class PacusRepository : IPacusRepository
         return pacus;
     }
 
+    public Task SetPetNameAsync(ObjectId familyId, string pet, string name)
+    {
+        var update = Builders<PacusEntity>.Update;
+        var change = pet switch
+        {
+            "axolotl" => update.Set(p => p.Name, name),
+            "turtle" => update.Set(p => p.TurtleName, name),
+            "companion" => update.Set(p => p.CompanionName, name),
+            _ => throw new ArgumentOutOfRangeException(nameof(pet))
+        };
+        return _context.Pacus.UpdateOneAsync(p => p.FamilyId == familyId,
+            change.Set(p => p.UpdatedAt, DateTime.UtcNow));
+    }
+
     public Task UpdateAsync(PacusEntity pacus) =>
         _context.Pacus.ReplaceOneAsync(p => p.Id == pacus.Id, pacus);
 

@@ -9,6 +9,7 @@ import 'activity_screen.dart';
 import 'chat_screen.dart';
 import 'history_screen.dart';
 import 'home_screen.dart';
+import 'reminders.dart';
 import 'pacus_screen.dart';
 import 'settings_screen.dart';
 import 'rewards_screen.dart';
@@ -183,7 +184,7 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
     final items = tabs;
     if (index >= items.length) index = 0;
 
-    return PacusNavigation(
+    final navigation = PacusNavigation(
       items: [for (final tab in items) PacusNavItem(tab.label, tab.icon, badge: tab.badge)],
       index: index, onSelected: _selectTab,
       themeMode: widget.themeMode, onThemeChanged: widget.onThemeChanged,
@@ -203,6 +204,8 @@ class _PacusShellState extends State<PacusShell> with WidgetsBindingObserver {
         Expanded(child: items[index].screen),
       ]),
     );
+    if (widget.session.isAdult || widget.session.userId.isEmpty) return navigation;
+    return ReminderHost(key: ValueKey(widget.session.userId), userId: widget.session.userId, child: navigation);
   }
 }
 

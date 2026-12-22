@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'personal_routine.dart';
+import 'reminders.dart';
 import '../api.dart';
 import '../brand.dart';
 import '../models.dart';
@@ -938,6 +939,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (!widget.session.isAdult) ...[
+                    ListTile(leading: const Icon(Icons.notifications_outlined),
+                      title: const Text('Meus lembretes'),
+                      subtitle: const Text('Escolher mensagens e horários'),
+                      onTap: () => ReminderHost.open(context)),
                     ListTile(
                       leading: const Icon(Icons.lock_outline),
                       title: const Text('Modo individual'),

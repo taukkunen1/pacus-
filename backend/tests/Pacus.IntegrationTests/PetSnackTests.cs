@@ -96,6 +96,14 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
         Assert.Equal(0, third.GetProperty("totalClosedDays").GetInt32());
         var retry = await client.PostAsJsonAsync(choose + third.GetProperty("species").GetString(), new { });
         retry.EnsureSuccessStatusCode();
+        const string names = "/api/v1/pacus/names/";
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(names + "turtle", new { name = "Lua" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(names + "axolotl", new { name = "  " })).StatusCode);
+        (await client.PostAsJsonAsync(names + "axolotl", new { name = "Pingo" })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync(names + "companion", new { name = "  Faísca  " })).EnsureSuccessStatusCode();
+        var named = await client.GetFromJsonAsync<JsonElement>("/api/v1/pacus/me");
+        Assert.Equal("Pingo", named.GetProperty("name").GetString());
+        Assert.Equal("Faísca", named.GetProperty("companionName").GetString());
         var egg = await client.PostAsJsonAsync(feed, new { });
         Assert.Equal(HttpStatusCode.BadRequest, egg.StatusCode);
         (await client.PutAsJsonAsync("/api/v1/pacus/me/state",

@@ -9,6 +9,7 @@ public interface IPacusRepository
 {
     Task<PacusEntity?> GetByFamilyIdAsync(ObjectId familyId);
     Task<PacusEntity> CreateAsync(PacusEntity pacus);
+    Task SetPetNameAsync(ObjectId familyId, string pet, string name);
     Task UpdateAsync(PacusEntity pacus);
     // Crescimento idempotente atomico: so atualiza se esta data ainda nao foi processada.
     Task<bool> TryApplyGrowthAsync(

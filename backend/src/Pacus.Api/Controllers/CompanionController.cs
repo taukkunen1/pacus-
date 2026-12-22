@@ -95,6 +95,24 @@ public class CompanionController(
         return Ok(await BuildResponseAsync(await points.GetByIdForFamilyAsync(family, PurchaseId)));
     }
 
+    public record PetNameRequest(string? Name);
+
+    [HttpPost("~/api/v1/pacus/names/{pet}")]
+    public async Task<IActionResult> Rename(string pet, [FromBody] PetNameRequest request)
+    {
+        var name = request.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 24 || name.Any(char.IsControl))
+            return BadRequest(new { error = "Escolha um nome de até 24 caracteres." });
+        var family = user.FamilyId;
+        if (pet is not ("axolotl" or "turtle" or "companion") ||
+            await pacusRepository.GetByFamilyIdAsync(family) is null ||
+            (pet == "turtle" && await points.GetByIdForFamilyAsync(family, PurchaseId) is null) ||
+            (pet == "companion" && await points.GetByIdForFamilyAsync(family, EggId) is null))
+            return NotFound();
+        await pacusRepository.SetPetNameAsync(family, pet, name);
+        return Ok(new { name });
+    }
+
     private const decimal SnackCost = 0.1m;
 
     private const int MealLimit = 2;

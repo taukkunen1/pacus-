@@ -25,11 +25,11 @@ class RewardsScreen extends StatefulWidget {
 
 class _RewardsScreenState extends State<RewardsScreen> {
   _RewardsSection _section = _RewardsSection.store;
-  int? _points;
+  num? _points;
   String? _brl;
 
   void _updateBalance(Map<String, dynamic> balance) {
-    final points = (balance['balance'] as num?)?.toInt();
+    final points = balance['balance'] as num?;
     final brl = (balance['brl'] as num?)?.toStringAsFixed(2).replaceAll('.', ',');
     if (!mounted || (_points == points && _brl == brl)) return;
     setState(() {
@@ -80,7 +80,7 @@ class _RewardsScreenState extends State<RewardsScreen> {
                                   ),
                                 ),
                                 Text(
-                                  _points == null ? '—' : '$_points PP',
+                                  _points == null ? '—' : "${_points.toString().replaceAll('.', ',')} PP",
                                   style: theme.textTheme.headlineSmall?.copyWith(
                                     color: colors.onPrimaryContainer,
                                     fontWeight: FontWeight.bold,

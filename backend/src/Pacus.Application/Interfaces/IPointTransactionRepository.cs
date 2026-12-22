@@ -7,6 +7,7 @@ public interface IPointTransactionRepository
 {
     Task<PointTransaction> CreateAsync(PointTransaction transaction);
     Task<PointTransaction?> GetByIdForFamilyAsync(ObjectId familyId, ObjectId id);
+    Task<PointTransaction?> LastMealAsync(ObjectId familyId);
     Task<decimal> GetBalanceAsync(ObjectId userId);
     Task<int> GetTaskRewardAsync(ObjectId familyId, string taskId);
     Task ReconcileWaterRewardAsync(ObjectId familyId, ObjectId actorId, Pacus.Domain.Enums.UserRole role,

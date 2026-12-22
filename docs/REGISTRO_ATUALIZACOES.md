@@ -1,5 +1,11 @@
 # Registro de atualizações
 
+## 2026-12-22 — Ovo à escolha e saciedade
+
+- Um ovo gratuito por família, com confirmação e início na data operacional da escolha. O registro de custo zero usa o bloqueio da carteira e não substitui as adoções existentes.
+- Cada lanche compartilhado mantém os pets nascidos saciados por 24 horas. A barra é informativa, sem morte ou redução de crescimento. Aviso na tela Hoje com atalho para PACUS.
+- Teste HTTP de escolha concorrente, repetição, saldo e saciedade. Prévia visual com dados simulados.
+
 ## 2026-12-22 — Bichinhos e lanche compartilhado
 
 - A tela usa a fase salva do axolote e os dias da tartaruga desde a adoção. Não altera os registros de crescimento. Animação pausável com opção de movimento reduzido.

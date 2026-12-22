@@ -16,7 +16,7 @@ public class PointTransactionRepository : IPointTransactionRepository
 
     public async Task<PointTransaction> CreateAsync(PointTransaction transaction)
     {
-        if (transaction.Type != PointTransactionType.Redemption || transaction.Points >= 0)
+        if (transaction.Type != PointTransactionType.Redemption || (transaction.Points >= 0 && transaction.SourceType != "pet-egg"))
         {
             await _context.PointTransactions.InsertOneAsync(transaction);
             return transaction;
@@ -32,7 +32,7 @@ public class PointTransactionRepository : IPointTransactionRepository
                 cancellationToken: cancellationToken);
 
             if (lockResult.MatchedCount != 1) throw new ConflictException("Carteira indisponível.");
-            if (transaction.SourceType is "pet" or "pet-food")
+            if (transaction.SourceType is "pet" or "pet-food" or "pet-egg")
             {
                 var existing = await _context.PointTransactions
                     .Find(handle, entry => entry.Id == transaction.Id &&
@@ -47,7 +47,7 @@ public class PointTransactionRepository : IPointTransactionRepository
                 .FirstOrDefaultAsync(cancellationToken);
 
             var available = balance?.Total ?? 0;
-            if (available < -transaction.Points)
+            if (transaction.Points < 0 && available < -transaction.Points)
                 throw new ValidationException("Saldo de Pacus Points insuficiente.");
 
             transaction.BalanceAfter = available + transaction.Points;
@@ -185,6 +185,10 @@ public class PointTransactionRepository : IPointTransactionRepository
     // trazer milhares de documentos so pra calcular um numero, numa chamada que
     // acontece a cada conclusao de tarefa e a cada consulta de saldo. Agrega no
     // proprio Mongo ($match + $group/$sum): so o total viaja pela rede.
+    public Task<PointTransaction?> LastMealAsync(ObjectId familyId) =>
+        _context.PointTransactions.Find(x => x.FamilyId == familyId && x.SourceType == "pet-food")
+            .SortByDescending(x => x.CreatedAt).FirstOrDefaultAsync();
+
     public async Task<decimal> GetBalanceAsync(ObjectId userId)
     {
         var result = await _context.PointTransactions

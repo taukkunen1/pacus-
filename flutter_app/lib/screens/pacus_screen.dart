@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:flutter/services.dart' show rootBundle;
@@ -29,6 +30,14 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     swim = AnimationController(vsync: this, duration: const Duration(seconds: 6));
     snack = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
     _decodePets();
+    _timer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (!_foreground || !mounted) return;
+      if (_companion?['fedToday'] == true && _seconds == 0 && !_choosing && !_feeding && !_loading) {
+        _loadCompanion();
+      } else {
+        setState(() {});
+      }
+    });
     if (_foreground) swim.repeat();
     _load();
   }
@@ -46,6 +55,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
 
   @override void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _timer.cancel();
     atlas?.dispose();
     snack.dispose();
     swim.dispose();
@@ -53,7 +63,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   }
 
   Future<void> _load() async {
-    if (!mounted || _loading || _feeding || _buyingCompanion) return;
+    if (!mounted || _choosing || _loading || _feeding || _buyingCompanion) return;
     setState(() { _loading = true; _fresh = false; });
     try {
       if (pacus == null) {
@@ -83,7 +93,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   Future<void> _loadCompanion() async {
     try {
       final data = await widget.api.getMap('/pacus/companions/turtle');
-      if (mounted) setState(() { _companion = data; _companionError = null; });
+      if (mounted) setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
     } catch (e) {
       if (mounted) setState(() => _companionError = e.toString());
     }
@@ -106,7 +116,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       );
       if (!mounted || confirmed != true) return;
       final data = await widget.api.postMap('/pacus/companions/turtle', {});
-      if (mounted) setState(() { _companion = data; _companionError = null; });
+      if (mounted) setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -135,7 +145,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
 
               if (widget.session.isAdult)
                 FilledButton.icon(
-                  onPressed: _buyingCompanion || _feeding || balance < cost ? null : () => _buyCompanion(cost),
+                  onPressed: _buyingCompanion || _choosing || _feeding || balance < cost ? null : () => _buyCompanion(cost),
                   icon: const Icon(Icons.egg_outlined),
                   label: Text(balance < cost ? 'Saldo insuficiente' : 'Adotar por $cost PP'),
                 )
@@ -233,6 +243,77 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     return labels[_stageKey(raw)] ?? 'Ovo';
   }
 
+  static const species = ['dragon', 'dino', 'penguin', 'duck'];
+  static const names = ['Dragão', 'Dinossauro', 'Pinguim', 'Patinho'];
+  late final Timer _timer;
+  DateTime _receivedAt = DateTime.now();
+  bool _choosing = false;
+  Map? get extra => _companion?['companion'] as Map?;
+  int get _seconds => (((_companion?['satietySeconds'] as num?)?.toInt() ?? 0) -
+      DateTime.now().difference(_receivedAt).inSeconds).clamp(0, 86400).toInt();
+
+  Future<void> _choose(int i) async {
+    if (_choosing || extra != null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Escolher ${names[i]}?'),
+        content: const Text('É grátis. A família pode escolher só um ovo. Depois de confirmar, não dá para trocar.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Voltar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirmar ovo')),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || _choosing || extra != null) return;
+    setState(() => _choosing = true);
+    try {
+      final data = await widget.api.postMap('/pacus/egg/${species[i]}', {});
+      if (!mounted) return;
+      setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      await _loadCompanion();
+    } finally {
+      if (mounted) setState(() => _choosing = false);
+    }
+  }
+
+  Widget _choices(bool enabled) => Column(children: [
+    const SizedBox(height: 20),
+    Text('Qual ovo você quer chocar?', style: Theme.of(context).textTheme.titleLarge),
+    const Text('Escolha um dos quatro. É grátis!'),
+    const SizedBox(height: 12),
+    Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+      for (int i = 0; i < species.length; i++)
+        OutlinedButton(
+          onPressed: enabled && !_choosing && !_feeding && !_buyingCompanion ? () => _choose(i) : null,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (atlas != null) CustomPaint(size: const Size(94, 68),
+              painter: _PixelPet(atlas!, false, 5, 23, 0, -1, i)),
+            Text(names[i]), const SizedBox(height: 8),
+          ]),
+        ),
+    ]),
+  ]);
+
+  Widget _meter() {
+    final seconds = _seconds;
+    final minutes = (seconds / 60).ceil();
+    final value = seconds / 86400;
+    final label = seconds == 0 ? (_companion?['hasEaten'] == true ? 'Com fome' : 'Pronto para o lanche')
+        : 'Fome em ${minutes ~/ 60}h ${minutes % 60}min';
+    return Padding(padding: const EdgeInsets.fromLTRB(10,8,10,0), child: Column(children: [
+      Text('Saciedade ${(value * 100).ceil()}%'),
+      const SizedBox(height: 5),
+      LinearProgressIndicator(value: value, minHeight: 7, borderRadius: BorderRadius.circular(8),
+        color: const Color(0xff437a70), backgroundColor: Colors.white),
+      const SizedBox(height: 4),
+      Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+    ]));
+  }
+
   ui.Image? atlas;
   late final AnimationController snack;
   bool _feeding = false, _paused = false, _spriteError = false;
@@ -277,20 +358,20 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   int _phase(Map? pet) => const ['egg','cracking','hatching','baby','young','adult']
       .indexOf(_stageKey(pet?['stage']));
 
-  Widget _pet(Map? pet, bool shell) {
+  Widget _pet(Map? pet, bool shell, [int kind = -1]) {
     final phase = _phase(pet);
     final days = (pet?['totalClosedDays'] as num?)?.toInt() ?? 0;
     final still = _paused || MediaQuery.disableAnimationsOf(context);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
       decoration: BoxDecoration(
-        color: shell ? const Color(0xffd8f5ea) : const Color(0xffffe7ed),
+        color: kind >= 0 ? const Color(0xffe8e2ff) : shell ? const Color(0xffd8f5ea) : const Color(0xffffe7ed),
         borderRadius: BorderRadius.circular(22),
       ),
       child: DefaultTextStyle(
         style: const TextStyle(color: Color(0xff29254e), fontWeight: FontWeight.w700),
         child: Column(children: [
-          Text(shell ? 'Tartaruga' : 'Axolote', style: const TextStyle(fontSize: 17)),
+          Text(kind >= 0 ? names[kind] : shell ? 'Tartaruga' : 'Axolote', style: const TextStyle(fontSize: 17)),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 282),
             child: AspectRatio(
@@ -301,20 +382,23 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
                     animation: Listenable.merge([swim, snack]),
                     builder: (_, _) => CustomPaint(painter: _PixelPet(
                       atlas!, shell, phase, days, still ? 0 : (swim.value * 48).floor() % 48,
-                      still || !snack.isAnimating ? -1 : snack.value,
+                      still || !snack.isAnimating ? -1 : snack.value, kind,
                     )),
                   )),
             ),
           ),
           Text('${_stage(pet?['stage'])} · $days ${days == 1 ? "dia" : "dias"}', textAlign: TextAlign.center),
+          if (phase >= 3 && _companion?['satietySeconds'] != null) _meter(),
+          if (phase < 3) const Text('Não precisa comer', style: TextStyle(fontSize: 12)),
         ]),
       ),
     );
   }
 
   Widget _pets() {
-    final ready = _phase(pacus) >= 3 || _phase(turtle) >= 3;
-    final both = _phase(pacus) >= 3 && _phase(turtle) >= 3;
+    final kind = species.indexOf(extra?['species']?.toString() ?? '');
+    final ready = _phase(pacus) >= 3 || _phase(turtle) >= 3 || _phase(extra) >= 3;
+    final both = _phase(extra) < 3 && _phase(pacus) >= 3 && _phase(turtle) >= 3;
     final balance = _companion?['balance'] as num?;
     final cost = _companion?['snackCost'] as num?;
     final fed = _companion?['fedToday'] == true;
@@ -339,9 +423,14 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
         if (turtle != null) ...[const SizedBox(width: 10), Expanded(child: _pet(turtle, true))],
       ]),
       const SizedBox(height: 12),
+      if (kind >= 0) ...[
+        Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 280),
+          child: _pet(extra, false, kind))),
+        const SizedBox(height: 12),
+      ],
       if (ready && cost != null)
         FilledButton(
-          onPressed: canPay && !fed && !_feeding && !_buyingCompanion ? _feed : null,
+          onPressed: canPay && !_choosing && !fed && !_feeding && !_buyingCompanion ? _feed : null,
           child: Text(_feeding ? 'Servindo…' : fed ? 'Lanche servido hoje' :
             !online ? 'Atualize para servir' : !canPay ? 'Saldo insuficiente' :
             "Dar lanche${both ? ' aos dois' : ''} · ${cost.toString().replaceAll('.', ',')} PP"),
@@ -349,8 +438,9 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       if (_companionError != null && turtle != null)
         TextButton(onPressed: _load, child: const Text('Atualizar saldo')),
       const SizedBox(height: 6),
-      Text(ready ? 'Um lanche opcional por dia. O crescimento continua sem ele.' :
+      Text(ready ? 'Um lanche por dia para todos os que já nasceram. Mesmo com fome, eles crescem e nunca morrem.' :
           'O lanche fica disponível ao nascer.', textAlign: TextAlign.center),
+      if (extra == null && _companion?['satietySeconds'] != null) _choices(online),
     ]);
   }
 
@@ -406,7 +496,8 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
 }
 
 class _PixelPet extends CustomPainter {
-  const _PixelPet(this.image, this.shell, this.phase, this.days, this.frame, this.snack);
+  const _PixelPet(this.image, this.shell, this.phase, this.days, this.frame, this.snack, this.kind);
+  final int kind;
   final ui.Image image;
   final bool shell;
   final int phase, days, frame;
@@ -418,7 +509,9 @@ class _PixelPet extends CustomPainter {
     canvas.scale(size.width / 120, size.height / 86);
     final k = (frame + (shell ? 5 : 0)) % 48;
     final egg = phase < 3;
-    final index = egg ? 100 + (shell ? 3 : 0) + phase : k + (shell ? 50 : 0);
+    final index = kind >= 0
+        ? (egg ? 158 + kind * 3 + phase : 110 + kind * 12 + k % 12)
+        : egg ? 100 + (shell ? 3 : 0) + phase : k + (shell ? 50 : 0);
     final scale = switch (phase) {
       3 => .62 + .06 * (days - 14).clamp(0, 4),
       4 => .92 + .06 * (days - 19).clamp(0, 3),
@@ -465,6 +558,6 @@ class _PixelPet extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PixelPet old) => old.image != image || old.shell != shell ||
+  bool shouldRepaint(_PixelPet old) => old.kind != kind || old.image != image || old.shell != shell ||
       old.frame != frame || old.days != days || old.phase != phase || old.snack != snack;
 }

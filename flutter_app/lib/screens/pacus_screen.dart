@@ -32,7 +32,8 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     _decodePets();
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!_foreground || !mounted) return;
-      if (_companion?['fedToday'] == true && _seconds == 0 && !_choosing && !_feeding && !_loading) {
+      if (_served > 0 && _companion?['mealDay'] != DateTime.now().toIso8601String().split('T').first &&
+          !_choosing && !_feeding && !_loading && !_buyingCompanion) {
         _loadCompanion();
       } else {
         setState(() {});
@@ -249,8 +250,12 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   DateTime _receivedAt = DateTime.now();
   bool _choosing = false;
   Map? get extra => _companion?['companion'] as Map?;
+  int get _limit => (_companion?['mealLimit'] as num?)?.toInt() ?? 1;
+  int get _served => (_companion?['mealsServed'] as num?)?.toInt() ??
+      (_companion?['fedToday'] == true ? 1 : 0);
+  int get _duration => (_companion?['satietyDuration'] as num?)?.toInt() ?? 86400;
   int get _seconds => (((_companion?['satietySeconds'] as num?)?.toInt() ?? 0) -
-      DateTime.now().difference(_receivedAt).inSeconds).clamp(0, 86400).toInt();
+      DateTime.now().difference(_receivedAt).inSeconds).clamp(0, _duration).toInt();
 
   Future<void> _choose(int i) async {
     if (_choosing || extra != null) return;
@@ -301,7 +306,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   Widget _meter() {
     final seconds = _seconds;
     final minutes = (seconds / 60).ceil();
-    final value = seconds / 86400;
+    final value = seconds / _duration;
     final label = seconds == 0 ? (_companion?['hasEaten'] == true ? 'Com fome' : 'Pronto para o lanche')
         : 'Fome em ${minutes ~/ 60}h ${minutes % 60}min';
     return Padding(padding: const EdgeInsets.fromLTRB(10,8,10,0), child: Column(children: [
@@ -339,12 +344,14 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   }
 
   Future<void> _feed() async {
-    if (_feeding || _loading || _buyingCompanion || _companion?['fedToday'] != false) return;
+    if (_feeding || _loading || _buyingCompanion || _served >= _limit) return;
     setState(() => _feeding = true);
     try {
-      final data = await widget.api.postMap('/pacus/feed', {});
+      final date = _companion?['mealDay'];
+      final path = date == null ? '/pacus/feed' : '/pacus/feed?day=$date&portion=${_served + 1}';
+      final data = await widget.api.postMap(path, {});
       if (!mounted) return;
-      setState(() => _companion = data);
+      setState(() { _receivedAt = DateTime.now(); _companion = data; });
       if (!_paused && !MediaQuery.disableAnimationsOf(context)) snack.forward(from: 0);
     } catch (e) {
       if (!mounted) return;
@@ -401,7 +408,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     final both = _phase(extra) < 3 && _phase(pacus) >= 3 && _phase(turtle) >= 3;
     final balance = _companion?['balance'] as num?;
     final cost = _companion?['snackCost'] as num?;
-    final fed = _companion?['fedToday'] == true;
+    final fed = _served >= _limit;
     final online = _fresh && !_loading && _companionError == null && balance != null && cost != null;
     final canPay = online && balance >= cost;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -429,16 +436,20 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
         const SizedBox(height: 12),
       ],
       if (ready && cost != null)
+        Text('Lanches de hoje: $_served de $_limit', textAlign: TextAlign.center),
+      if (ready && cost != null)
         FilledButton(
           onPressed: canPay && !_choosing && !fed && !_feeding && !_buyingCompanion ? _feed : null,
-          child: Text(_feeding ? 'Servindo…' : fed ? 'Lanche servido hoje' :
+          child: Text(_feeding ? 'Servindo…' : fed ? 'Lanches de hoje servidos' :
             !online ? 'Atualize para servir' : !canPay ? 'Saldo insuficiente' :
-            "Dar lanche${both ? ' aos dois' : ''} · ${cost.toString().replaceAll('.', ',')} PP"),
+            "Dar ${_served + 1}º lanche${both ? ' aos dois' : ''} · ${cost.toString().replaceAll('.', ',')} PP"),
         ),
       if (_companionError != null && turtle != null)
         TextButton(onPressed: _load, child: const Text('Atualizar saldo')),
       const SizedBox(height: 6),
-      Text(ready ? 'Um lanche por dia para todos os que já nasceram. Mesmo com fome, eles crescem e nunca morrem.' :
+      Text(ready ? (_limit == 2
+          ? 'Cada lanche vale para todos os pets nascidos e dá 12 horas de saciedade. Eles crescem e nunca morrem, mesmo com fome.'
+          : 'Um lanche por dia. Mesmo com fome, eles crescem e nunca morrem.') :
           'O lanche fica disponível ao nascer.', textAlign: TextAlign.center),
       if (extra == null && _companion?['satietySeconds'] != null) _choices(online),
     ]);

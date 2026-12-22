@@ -365,7 +365,48 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   int _phase(Map? pet) => const ['egg','cracking','hatching','baby','young','adult']
       .indexOf(_stageKey(pet?['stage']));
 
+  bool _naming = false;
+  Future<void> _rename(String id, String key, String speciesLabel) async {
+    final input = TextEditingController(text: pacus?[key]?.toString() ?? '');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Nome do bichinho · $speciesLabel'),
+        content: TextField(
+          controller: input, autofocus: true, maxLength: 24,
+          decoration: const InputDecoration(labelText: 'Nome', helperText: 'Visível para a família'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: input,
+            builder: (_, value, _) => FilledButton(
+              onPressed: value.text.trim().isEmpty || value.text.trim().length > 24
+                  ? null : () => Navigator.pop(ctx, value.text.trim()),
+              child: const Text('Salvar'),
+            ),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
+    if (name == null || !mounted) return;
+    setState(() => _naming = true);
+    try {
+      final response = await widget.api.postMap('/pacus/names/$id', {'name': name});
+      if (mounted) setState(() => pacus = {...?pacus, key: response['name']});
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _naming = false);
+    }
+  }
+
   Widget _pet(Map? pet, bool shell, [int kind = -1]) {
+    final label = kind >= 0 ? names[kind] : shell ? 'Tartaruga' : 'Axolote';
+    final id = kind >= 0 ? 'companion' : shell ? 'turtle' : 'axolotl';
+    final key = kind >= 0 ? 'companionName' : shell ? 'turtleName' : 'name';
+    final nickname = pacus?[key]?.toString().trim() ?? '';
     final phase = _phase(pet);
     final days = (pet?['totalClosedDays'] as num?)?.toInt() ?? 0;
     final still = _paused || MediaQuery.disableAnimationsOf(context);
@@ -378,7 +419,13 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       child: DefaultTextStyle(
         style: const TextStyle(color: Color(0xff29254e), fontWeight: FontWeight.w700),
         child: Column(children: [
-          Text(kind >= 0 ? names[kind] : shell ? 'Tartaruga' : 'Axolote', style: const TextStyle(fontSize: 17)),
+          Text(nickname.isEmpty ? label : nickname, textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 17)),
+          if (nickname.isNotEmpty) Text(label),
+          TextButton(
+            onPressed: _fresh && !_naming && !_loading ? () => _rename(id, key, label) : null,
+            child: Text(nickname.isEmpty ? 'Dar nome' : 'Mudar nome'),
+          ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 282),
             child: AspectRatio(

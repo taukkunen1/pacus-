@@ -1,5 +1,10 @@
 # Registro de atualizações
 
+## 2026-12-22 — Modo individual
+
+- Entrada na rotina infantil. Ordem, marcas, planos e motivos existem só na sessão. O diário mostra as respostas escolhidas presencialmente. Não há sincronização nem pontos privados. A lista familiar permanece independente.
+- Testes de widget para ordem, isolamento e apresentação seletiva. Sintaxe Dart verificada com tree-sitter e diferenças verificadas com git diff --check. Flutter indisponível neste ambiente. Executar flutter analyze e flutter test antes de publicar.
+
 ## 2026-11-28 — Rotina sem divisão em etapas
 
 - Removidos da interface a divisão em etapas, os controles do painel de apoio e a configuração de etapas em tarefas permanentes. As tarefas continuam disponíveis na lista para conclusão direta. O histórico e os dados existentes são preservados.

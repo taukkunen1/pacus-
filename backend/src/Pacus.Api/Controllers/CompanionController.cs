@@ -97,8 +97,12 @@ public class CompanionController(
 
     private const decimal SnackCost = 0.1m;
 
-    private ObjectId SnackId(string date) => new(SHA256.HashData(
-        Encoding.UTF8.GetBytes($"pacus:snack:{user.FamilyId}:{date}"))[..12]);
+    private const int MealLimit = 2;
+    private const int SatietySeconds = 12 * 60 * 60;
+
+    // Separate slots from the old once-daily allowance. No historical debit is changed.
+    private ObjectId SnackId(string date, int portion) => new(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"pacus:meal:{user.FamilyId}:{date}:{portion}"))[..12]);
 
     private async Task<int> CompanionDaysAsync(PointTransaction? purchase)
     {
@@ -112,7 +116,7 @@ public class CompanionController(
         stage is PacusStage.Baby or PacusStage.Young or PacusStage.Adult;
 
     [HttpPost("~/api/v1/pacus/feed")]
-    public async Task<IActionResult> Feed()
+    public async Task<IActionResult> Feed([FromQuery] int portion = 1, [FromQuery] string? day = null)
     {
         var family = user.FamilyId;
         var axolotl = await pacusRepository.GetByFamilyIdAsync(family);
@@ -124,13 +128,26 @@ public class CompanionController(
         if (!Hatched(axolotl.Stage) && !Hatched(turtleStage) && !Hatched(thirdStage))
             return BadRequest(new { error = "O lanche fica disponível quando o primeiro bichinho nascer." });
 
-        // A single shared portion per family and operational day, even across devices.
+        if (portion is < 1 or > MealLimit)
+            return BadRequest(new { error = "São dois lanches por dia." });
         var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(family));
-        var id = SnackId(date);
+        if (day != null && day != date)
+            return Conflict(new { error = "O dia mudou. Confira as porções e toque novamente." });
+        if (portion == 2 && await points.GetByIdForFamilyAsync(family, SnackId(date, 1)) is null)
+            return Conflict(new { error = "Sirva o primeiro lanche antes do segundo." });
+        // Old clients omit both query parameters. A retry of a legacy debit is free.
+        if (day is null && portion == 1)
+        {
+            var legacy = new ObjectId(SHA256.HashData(
+                Encoding.UTF8.GetBytes($"pacus:snack:{family}:{date}"))[..12]);
+            if (await points.GetByIdForFamilyAsync(family, legacy) is not null)
+                return Ok(await BuildResponseAsync(purchase));
+        }
+        var id = SnackId(date, portion);
         await points.CreateAsync(new PointTransaction
         {
             Id = id, FamilyId = family, Date = date, TaskId = id.ToString(),
-            TaskTitle = "Lanche dos bichinhos", Type = PointTransactionType.Redemption,
+            TaskTitle = $"Lanche dos bichinhos {portion}/{MealLimit}", Type = PointTransactionType.Redemption,
             SourceType = "pet-food", SourceId = id.ToString(), Points = -SnackCost,
             ActorId = user.UserId, ActorRole = user.Role, CreatedAt = DateTime.UtcNow
         });
@@ -141,9 +158,12 @@ public class CompanionController(
     {
         var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(user.FamilyId));
         var meal = await points.LastMealAsync(user.FamilyId);
-        var fedToday = meal?.Date == date;
+        var served = await points.GetByIdForFamilyAsync(user.FamilyId, SnackId(date, 2)) is not null ? 2 :
+            await points.GetByIdForFamilyAsync(user.FamilyId, SnackId(date, 1)) is not null ? 1 : 0;
+        // Older clients only know about the first portion.
+        var fedToday = served > 0 || meal?.Date == date;
         var remaining = meal is null ? 0 : Math.Clamp(
-            (int)Math.Ceiling((meal.CreatedAt.AddHours(24) - DateTime.UtcNow).TotalSeconds), 0, 86400);
+            (int)Math.Ceiling((meal.CreatedAt.AddSeconds(SatietySeconds) - DateTime.UtcNow).TotalSeconds), 0, SatietySeconds);
         var choice = await points.GetByIdForFamilyAsync(user.FamilyId, EggId);
         var choiceDays = await CompanionDaysAsync(choice);
         var balance = await points.GetBalanceAsync(user.FamilyId);
@@ -152,6 +172,7 @@ public class CompanionController(
         return new
         {
             cost = Cost, balance, fedToday, snackCost = SnackCost,
+            mealDay = date, mealsServed = served, mealLimit = MealLimit, satietyDuration = SatietySeconds,
             satietySeconds = remaining, hasEaten = meal is not null,
             companion = choice is null ? null : new
             {

@@ -67,12 +67,40 @@ public class CompanionController(
         return Ok(await BuildResponseAsync(purchase));
     }
 
+    private ObjectId EggId => new(SHA256.HashData(
+        Encoding.UTF8.GetBytes($"pacus:choice-egg:{user.FamilyId}"))[..12]);
+
+    [HttpPost("~/api/v1/pacus/egg/{species}")]
+    public async Task<IActionResult> ChooseEgg(string species)
+    {
+        var label = species switch
+        {
+            "dragon" => "Dragão", "dino" => "Dinossauro",
+            "penguin" => "Pinguim", "duck" => "Patinho", _ => null
+        };
+        if (label is null) return BadRequest(new { error = "Escolha um dos quatro ovos." });
+        var family = user.FamilyId;
+        if (await pacusRepository.GetByFamilyIdAsync(family) is null) return NotFound();
+        var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(family));
+        // Same family lock and stable key as turtle adoption. Zero cost, recorded once.
+        var choice = await points.CreateAsync(new PointTransaction
+        {
+            Id = EggId, FamilyId = family, TaskId = EggId.ToString(), Date = date,
+            SourceType = "pet-egg", SourceId = species, TaskTitle = $"Ovo de {label}",
+            Type = PointTransactionType.Redemption, Points = 0,
+            ActorId = user.UserId, ActorRole = user.Role, CreatedAt = DateTime.UtcNow
+        });
+        if (choice.SourceId != species)
+            return Conflict(new { error = "A família já escolheu um ovo." });
+        return Ok(await BuildResponseAsync(await points.GetByIdForFamilyAsync(family, PurchaseId)));
+    }
+
     private const decimal SnackCost = 0.1m;
 
     private ObjectId SnackId(string date) => new(SHA256.HashData(
         Encoding.UTF8.GetBytes($"pacus:snack:{user.FamilyId}:{date}"))[..12]);
 
-    private async Task<int> TurtleDaysAsync(PointTransaction? purchase)
+    private async Task<int> CompanionDaysAsync(PointTransaction? purchase)
     {
         if (purchase is null) return 0;
         var (_, count) = await routines.GetHistoryAsync(
@@ -90,8 +118,10 @@ public class CompanionController(
         var axolotl = await pacusRepository.GetByFamilyIdAsync(family);
         if (axolotl is null) return NotFound();
         var purchase = await points.GetByIdForFamilyAsync(family, PurchaseId);
-        var turtleStage = DayClosingService.DetermineStageFromClosedDays(await TurtleDaysAsync(purchase));
-        if (!Hatched(axolotl.Stage) && !Hatched(turtleStage))
+        var turtleStage = DayClosingService.DetermineStageFromClosedDays(await CompanionDaysAsync(purchase));
+        var egg = await points.GetByIdForFamilyAsync(family, EggId);
+        var thirdStage = DayClosingService.DetermineStageFromClosedDays(await CompanionDaysAsync(egg));
+        if (!Hatched(axolotl.Stage) && !Hatched(turtleStage) && !Hatched(thirdStage))
             return BadRequest(new { error = "O lanche fica disponível quando o primeiro bichinho nascer." });
 
         // A single shared portion per family and operational day, even across devices.
@@ -110,13 +140,24 @@ public class CompanionController(
     private async Task<object> BuildResponseAsync(PointTransaction? purchase)
     {
         var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(user.FamilyId));
-        var fedToday = await points.GetByIdForFamilyAsync(user.FamilyId, SnackId(date)) is not null;
+        var meal = await points.LastMealAsync(user.FamilyId);
+        var fedToday = meal?.Date == date;
+        var remaining = meal is null ? 0 : Math.Clamp(
+            (int)Math.Ceiling((meal.CreatedAt.AddHours(24) - DateTime.UtcNow).TotalSeconds), 0, 86400);
+        var choice = await points.GetByIdForFamilyAsync(user.FamilyId, EggId);
+        var choiceDays = await CompanionDaysAsync(choice);
         var balance = await points.GetBalanceAsync(user.FamilyId);
-        var days = await TurtleDaysAsync(purchase);
+        var days = await CompanionDaysAsync(purchase);
         var stage = DayClosingService.DetermineStageFromClosedDays(days);
         return new
         {
             cost = Cost, balance, fedToday, snackCost = SnackCost,
+            satietySeconds = remaining, hasEaten = meal is not null,
+            companion = choice is null ? null : new
+            {
+                species = choice.SourceId, birthDate = choice.Date, totalClosedDays = choiceDays,
+                stage = DayClosingService.DetermineStageFromClosedDays(choiceDays).ToString()
+            },
             animal = purchase is null ? null : new
             {
                 birthDate = purchase.Date, stage = stage.ToString(),

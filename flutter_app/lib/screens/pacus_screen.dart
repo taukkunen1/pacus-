@@ -1,4 +1,6 @@
-
+import 'dart:convert';
+import 'dart:ui' as ui;
+import 'package:flutter/services.dart' show rootBundle;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../api.dart';
@@ -11,7 +13,7 @@ class PacusScreen extends StatefulWidget {
   @override State<PacusScreen> createState() => _PacusScreenState();
 }
 
-class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin, WidgetsBindingObserver {
   Map<String, dynamic>? pacus;
   String? error;
   late final AnimationController swim;
@@ -24,8 +26,10 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
     WidgetsBinding.instance.addObserver(this);
     _foreground = WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    swim = AnimationController(vsync: this, duration: const Duration(seconds: 7));
-    if (_foreground) swim.repeat(reverse: true);
+    swim = AnimationController(vsync: this, duration: const Duration(seconds: 6));
+    snack = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
+    _decodePets();
+    if (_foreground) swim.repeat();
     _load();
   }
 
@@ -33,7 +37,8 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground) {
-      if (!swim.isAnimating) swim.repeat(reverse: true);
+      if (!_paused && !swim.isAnimating) swim.repeat();
+      _load();
     } else {
       swim.stop();
     }
@@ -41,12 +46,14 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
 
   @override void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    atlas?.dispose();
+    snack.dispose();
     swim.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
-    if (!mounted || _loading) return;
+    if (!mounted || _loading || _feeding || _buyingCompanion) return;
     setState(() { _loading = true; _fresh = false; });
     try {
       if (pacus == null) {
@@ -111,11 +118,9 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
   }
 
   Widget _companionCard() {
-    final animal = _companion?['animal'] as Map?;
+
     final cost = (_companion?['cost'] as num?)?.toInt();
-    final balance = (_companion?['balance'] as num?)?.toInt() ?? 0;
-    final stage = _stageKey(animal?['stage']);
-    final egg = stage == 'egg' || stage == 'cracking' || stage == 'hatching';
+    final balance = (_companion?['balance'] as num?) ?? 0;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -124,30 +129,13 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
           children: [
             Text('Tartaruga', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
-            if (animal != null) ...[
-              Center(
-                child: SizedBox(
-                  width: 130,
-                  height: 110,
-                  child: egg
-                      ? CustomPaint(painter: _EggPainter(stage))
-                      : Center(child: Text('🐢', style: TextStyle(fontSize: 74 * _visualScale(stage)))),
-                ),
-              ),
-              Wrap(
-                spacing: 16,
-                children: [
-                  Text('Estágio: ${_stage(animal['stage'])}'),
-                  Text('Dias vividos: ${animal['totalClosedDays']}'),
-                ],
-              ),
-            ] else if (cost != null) ...[
+            if (cost != null) ...[
               Text('Adote um ovo por $cost PP. A tartaruga cresce a cada dia encerrado.'),
               const SizedBox(height: 8),
-              Text('Saldo: $balance PP'),
+
               if (widget.session.isAdult)
                 FilledButton.icon(
-                  onPressed: _buyingCompanion || balance < cost ? null : () => _buyCompanion(cost),
+                  onPressed: _buyingCompanion || _feeding || balance < cost ? null : () => _buyCompanion(cost),
                   icon: const Icon(Icons.egg_outlined),
                   label: Text(balance < cost ? 'Saldo insuficiente' : 'Adotar por $cost PP'),
                 )
@@ -238,20 +226,132 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
       'egg': 'Ovo',
       'cracking': 'Rachando',
       'hatching': 'Eclosão',
-      'baby': 'Bebê',
+      'baby': 'Filhote',
       'young': 'Jovem',
       'adult': 'Adulto',
     };
     return labels[_stageKey(raw)] ?? 'Ovo';
   }
 
-  double _visualScale(String stage) {
-    return switch (stage) {
-      'baby' => .60,
-      'young' => .82,
-      'adult' => 1.0,
-      _ => 1.0,
-    };
+  ui.Image? atlas;
+  late final AnimationController snack;
+  bool _feeding = false, _paused = false, _spriteError = false;
+  Map? get turtle => _companion?['animal'] as Map?;
+
+  Future<void> _decodePets() async {
+    try {
+      final data = await rootBundle.loadString('assets/pets.b64');
+      final codec = await ui.instantiateImageCodec(base64Decode(data.trim()));
+      try {
+        final image = (await codec.getNextFrame()).image;
+        if (!mounted) {
+          image.dispose();
+          return;
+        }
+        setState(() => atlas = image);
+      } finally {
+        codec.dispose();
+      }
+    } catch (_) {
+      if (mounted) setState(() => _spriteError = true);
+    }
+  }
+
+  Future<void> _feed() async {
+    if (_feeding || _loading || _buyingCompanion || _companion?['fedToday'] != false) return;
+    setState(() => _feeding = true);
+    try {
+      final data = await widget.api.postMap('/pacus/feed', {});
+      if (!mounted) return;
+      setState(() => _companion = data);
+      if (!_paused && !MediaQuery.disableAnimationsOf(context)) snack.forward(from: 0);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      await _loadCompanion();
+    } finally {
+      if (mounted) setState(() => _feeding = false);
+    }
+  }
+
+  int _phase(Map? pet) => const ['egg','cracking','hatching','baby','young','adult']
+      .indexOf(_stageKey(pet?['stage']));
+
+  Widget _pet(Map? pet, bool shell) {
+    final phase = _phase(pet);
+    final days = (pet?['totalClosedDays'] as num?)?.toInt() ?? 0;
+    final still = _paused || MediaQuery.disableAnimationsOf(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(
+        color: shell ? const Color(0xffd8f5ea) : const Color(0xffffe7ed),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: DefaultTextStyle(
+        style: const TextStyle(color: Color(0xff29254e), fontWeight: FontWeight.w700),
+        child: Column(children: [
+          Text(shell ? 'Tartaruga' : 'Axolote', style: const TextStyle(fontSize: 17)),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 282),
+            child: AspectRatio(
+              aspectRatio: 120 / 86,
+              child: atlas == null
+                ? Center(child: _spriteError ? const Text('Imagem indisponível') : const CircularProgressIndicator())
+                : RepaintBoundary(child: AnimatedBuilder(
+                    animation: Listenable.merge([swim, snack]),
+                    builder: (_, _) => CustomPaint(painter: _PixelPet(
+                      atlas!, shell, phase, days, still ? 0 : (swim.value * 48).floor() % 48,
+                      still || !snack.isAnimating ? -1 : snack.value,
+                    )),
+                  )),
+            ),
+          ),
+          Text('${_stage(pet?['stage'])} · $days ${days == 1 ? "dia" : "dias"}', textAlign: TextAlign.center),
+        ]),
+      ),
+    );
+  }
+
+  Widget _pets() {
+    final ready = _phase(pacus) >= 3 || _phase(turtle) >= 3;
+    final both = _phase(pacus) >= 3 && _phase(turtle) >= 3;
+    final balance = _companion?['balance'] as num?;
+    final cost = _companion?['snackCost'] as num?;
+    final fed = _companion?['fedToday'] == true;
+    final online = _fresh && !_loading && _companionError == null && balance != null && cost != null;
+    final canPay = online && balance >= cost;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text(balance == null ? 'Meus bichinhos' : "Saldo: ${balance.toString().replaceAll('.', ',')} PP")),
+        if (!MediaQuery.disableAnimationsOf(context))
+          TextButton(onPressed: () => setState(() {
+            _paused = !_paused;
+            if (_paused) {
+              swim.stop();
+              snack.stop();
+            } else {
+              swim.repeat();
+            }
+          }), child: Text(_paused ? 'Animar' : 'Pausar')),
+      ]),
+      Row(children: [
+        Expanded(child: _pet(pacus, false)),
+        if (turtle != null) ...[const SizedBox(width: 10), Expanded(child: _pet(turtle, true))],
+      ]),
+      const SizedBox(height: 12),
+      if (ready && cost != null)
+        FilledButton(
+          onPressed: canPay && !fed && !_feeding && !_buyingCompanion ? _feed : null,
+          child: Text(_feeding ? 'Servindo…' : fed ? 'Lanche servido hoje' :
+            !online ? 'Atualize para servir' : !canPay ? 'Saldo insuficiente' :
+            "Dar lanche${both ? ' aos dois' : ''} · ${cost.toString().replaceAll('.', ',')} PP"),
+        ),
+      if (_companionError != null && turtle != null)
+        TextButton(onPressed: _load, child: const Text('Atualizar saldo')),
+      const SizedBox(height: 6),
+      Text(ready ? 'Um lanche opcional por dia. O crescimento continua sem ele.' :
+          'O lanche fica disponível ao nascer.', textAlign: TextAlign.center),
+    ]);
   }
 
   @override Widget build(BuildContext context) => Scaffold(
@@ -263,78 +363,7 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
         children: [
           if (_loading) const LinearProgressIndicator(),
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
-          Card(
-            clipBehavior: Clip.antiAlias,
-            child: Column(children: [
-              Container(
-                height: 260,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: Theme.of(context).brightness == Brightness.dark
-                        ? const [Color(0xFF17333A), Color(0xFF0D2025)]
-                        : const [Color(0xFFC8EFF5), Color(0xFF65B4C2)],
-                  ),
-                ),
-                child: AnimatedBuilder(
-                  animation: swim,
-                  builder: (context, _) {
-                    final stage = _stageKey(pacus?['stage']);
-                    final isEggPhase = stage == 'egg' || stage == 'cracking' || stage == 'hatching';
-                    final x = -0.72 + (swim.value * 1.44);
-                    final wave = (swim.value - .5).abs();
-
-                    return Stack(children: [
-                      const Positioned(left: 20, top: 28, child: Text('○', style: TextStyle(fontSize: 30, color: Colors.white70))),
-                      const Positioned(right: 40, top: 60, child: Text('○', style: TextStyle(fontSize: 20, color: Colors.white60))),
-                      const Positioned(left: 55, bottom: 8, child: Text('🌿', style: TextStyle(fontSize: 54))),
-                      const Positioned(right: 30, bottom: 4, child: Text('🪨', style: TextStyle(fontSize: 48))),
-                      if (isEggPhase)
-                        Align(
-                          alignment: const Alignment(0, .30),
-                          child: Transform.rotate(
-                            angle: stage == 'egg' ? 0 : math.sin(swim.value * math.pi * 2) * .025,
-                            child: SizedBox(
-                              width: 105,
-                              height: 135,
-                              child: CustomPaint(painter: _EggPainter(stage)),
-                            ),
-                          ),
-                        )
-                      else
-                        Align(
-                          alignment: Alignment(x, .05 + wave * .22),
-                          child: Transform.scale(
-                            scale: _visualScale(stage),
-                            child: Transform(
-                              alignment: Alignment.center,
-                              transform: Matrix4.diagonal3Values(
-                                swim.status == AnimationStatus.reverse ? -1 : 1,
-                                1,
-                                1,
-                              ),
-                              child: const SizedBox(
-                                width: 150,
-                                height: 100,
-                                child: CustomPaint(painter: _AxolotlPainter()),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ]);
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(children: [
-                  Text(pacus?['name']?.toString() ?? 'Pacus', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900)),
-                  Text('Axolote · ' + _stage(pacus?['stage']), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                ]),
-              ),
-            ]),
-          ),
+          if (pacus != null) _pets(),
           if (widget.session.isAdult) ...[
             const SizedBox(height: 12),
             OutlinedButton.icon(onPressed: _fresh && !_loading ? _editState : null, icon: const Icon(Icons.tune), label: const Text('Ajustar PACUS')),
@@ -348,7 +377,7 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
             Expanded(child: _stat('Tamanho', ((pacus?['size'] as num?)?.toDouble() ?? 0).toStringAsFixed(1))),
           ]),
           const SizedBox(height: 20),
-          _companionCard(),
+          if (turtle == null) _companionCard(),
           const SizedBox(height: 20),
           if ((pacus?['stageHistory'] as List?)?.isNotEmpty == true) ...[
             const Text('Estágios anteriores', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
@@ -376,175 +405,66 @@ class _PacusScreenState extends State<PacusScreen> with SingleTickerProviderStat
   );
 }
 
-
-class _EggPainter extends CustomPainter {
-  const _EggPainter(this.stage);
-
-  final String stage;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final shell = Paint()..color = const Color(0xFFF3E8D7);
-    final shellShade = Paint()..color = const Color(0xFFD9C8B2);
-    final crack = Paint()
-      ..color = const Color(0xFF8C7764)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final center = Offset(size.width * .5, size.height * .54);
-    final eggRect = Rect.fromCenter(
-      center: center,
-      width: size.width * .72,
-      height: size.height * .82,
-    );
-
-    canvas.drawOval(eggRect, shell);
-    canvas.drawArc(
-      eggRect.deflate(5),
-      .35,
-      2.15,
-      false,
-      shellShade
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3,
-    );
-
-    if (stage == 'cracking' || stage == 'hatching') {
-      final first = Path()
-        ..moveTo(size.width * .50, size.height * .18)
-        ..lineTo(size.width * .44, size.height * .31)
-        ..lineTo(size.width * .54, size.height * .39)
-        ..lineTo(size.width * .46, size.height * .50);
-      canvas.drawPath(first, crack);
-    }
-
-    if (stage == 'hatching') {
-      final second = Path()
-        ..moveTo(size.width * .54, size.height * .39)
-        ..lineTo(size.width * .67, size.height * .33)
-        ..lineTo(size.width * .72, size.height * .45);
-      canvas.drawPath(second, crack);
-
-      final third = Path()
-        ..moveTo(size.width * .46, size.height * .50)
-        ..lineTo(size.width * .35, size.height * .58)
-        ..lineTo(size.width * .40, size.height * .69);
-      canvas.drawPath(third, crack);
-
-      final baby = Paint()..color = const Color(0xFFF4A7B9);
-      final eye = Paint()..color = const Color(0xFF34252B);
-      canvas.drawCircle(
-        Offset(size.width * .51, size.height * .30),
-        size.width * .105,
-        baby,
-      );
-      canvas.drawCircle(
-        Offset(size.width * .47, size.height * .285),
-        2.2,
-        eye,
-      );
-      canvas.drawCircle(
-        Offset(size.width * .55, size.height * .285),
-        2.2,
-        eye,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _EggPainter oldDelegate) => oldDelegate.stage != stage;
-}
-
-
-class _AxolotlPainter extends CustomPainter {
-  const _AxolotlPainter();
+class _PixelPet extends CustomPainter {
+  const _PixelPet(this.image, this.shell, this.phase, this.days, this.frame, this.snack);
+  final ui.Image image;
+  final bool shell;
+  final int phase, days, frame;
+  final double snack;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final body = Paint()..color = const Color(0xFFF4A7B9);
-    final dark = Paint()..color = const Color(0xFF8A4560);
-    final gill = Paint()
-      ..color = const Color(0xFFE66B8C)
-      ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round;
-    final eye = Paint()..color = const Color(0xFF34252B);
-
-    final center = Offset(size.width * .53, size.height * .52);
-    canvas.drawOval(
-      Rect.fromCenter(center: center, width: size.width * .58, height: size.height * .5),
-      body,
-    );
-
-    final head = Offset(size.width * .28, size.height * .50);
-    canvas.drawCircle(head, size.height * .23, body);
-
-    for (final dy in [-.15, 0.0, .15]) {
-      final start = Offset(size.width * .16, size.height * (.50 + dy));
-      final end = Offset(size.width * .03, size.height * (.42 + dy));
-      canvas.drawLine(start, end, gill);
-      canvas.drawCircle(end, 4, gill);
+    canvas.save();
+    canvas.scale(size.width / 120, size.height / 86);
+    final k = (frame + (shell ? 5 : 0)) % 48;
+    final egg = phase < 3;
+    final index = egg ? 100 + (shell ? 3 : 0) + phase : k + (shell ? 50 : 0);
+    final scale = switch (phase) {
+      3 => .62 + .06 * (days - 14).clamp(0, 4),
+      4 => .92 + .06 * (days - 19).clamp(0, 3),
+      5 => 1.16,
+      _ => 1.14,
+    };
+    final t = k * math.pi / 24;
+    final x = 60 + 2 * math.sin(2 * t);
+    final jump = !egg && snack > .28 && snack < .74
+        ? 7 * math.sin((snack - .28) * 13.65).abs() : 0.0;
+    final y = 46 + 2 * math.cos(3 * t) - jump;
+    final paint = Paint()..filterQuality = FilterQuality.none..isAntiAlias = false;
+    canvas.drawOval(Rect.fromCenter(center: const Offset(60,75), width: 52 * scale, height: 6),
+        Paint()..color = const Color(0x18372452));
+    canvas.drawImageRect(image, Rect.fromLTWH((index % 10) * 100.0, (index ~/ 10) * 70.0, 100, 70),
+        Rect.fromCenter(center: Offset(x,y), width: 100 * scale, height: 70 * scale), paint);
+    if (!egg && snack >= 0) {
+      void pixels(double left, double top, List<String> rows) {
+        for (var r = 0; r < rows.length; r++) {
+          for (var c = 0; c < rows[r].length; c++) {
+            final pixel = rows[r][c];
+            if (pixel == '.') continue;
+            paint.color = switch (pixel) {
+              'g' => const Color(0xff24816c),
+              'w' => Colors.white,
+              'y' => const Color(0xffffca54),
+              _ => const Color(0xffec4574),
+            };
+            canvas.drawRect(Rect.fromLTWH(left + 2*c, top + 2*r, 2, 2), paint);
+          }
+        }
+      }
+      if (snack < .3) {
+        pixels(x + (shell ? -21 : 11) * scale, 2 + snack * 130,
+            const ['..gg.', '.ggg.', 'rrrrr', 'ryyyr', '.rrr.']);
+      } else {
+        for (var n = 0; n < 3; n++) {
+          pixels(33.0 + n*21, 11 - (snack - .3)*32 + n%2*3,
+              const ['.rr.rr.', 'rwrrrrr', 'rrrrrrr', '.rrrrr.', '..rrr..', '...r...']);
+        }
+      }
     }
-
-    for (final dy in [-.15, 0.0, .15]) {
-      final start = Offset(size.width * .18, size.height * (.50 + dy));
-      final end = Offset(size.width * .07, size.height * (.60 + dy));
-      canvas.drawLine(start, end, gill);
-      canvas.drawCircle(end, 4, gill);
-    }
-
-    canvas.drawCircle(Offset(size.width * .22, size.height * .44), 4, eye);
-    canvas.drawCircle(Offset(size.width * .34, size.height * .44), 4, eye);
-
-    final mouth = Path()
-      ..moveTo(size.width * .24, size.height * .57)
-      ..quadraticBezierTo(size.width * .28, size.height * .61, size.width * .33, size.height * .57);
-    canvas.drawPath(
-      mouth,
-      Paint()
-        ..color = dark.color
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2,
-    );
-
-    final tail = Path()
-      ..moveTo(size.width * .77, size.height * .42)
-      ..quadraticBezierTo(size.width * .98, size.height * .30, size.width * .96, size.height * .56)
-      ..quadraticBezierTo(size.width * .92, size.height * .76, size.width * .76, size.height * .60)
-      ..close();
-    canvas.drawPath(tail, body);
-
-    final leg = Paint()
-      ..color = body.color
-      ..strokeWidth = 8
-      ..strokeCap = StrokeCap.round;
-    for (final x in [.42, .62]) {
-      canvas.drawLine(
-        Offset(size.width * x, size.height * .66),
-        Offset(size.width * (x - .05), size.height * .84),
-        leg,
-      );
-      canvas.drawLine(
-        Offset(size.width * (x + .06), size.height * .66),
-        Offset(size.width * (x + .10), size.height * .84),
-        leg,
-      );
-    }
-
-    final bubble = Paint()
-      ..color = Colors.white.withValues(alpha: .55)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    for (final p in [
-      const Offset(.72, .18),
-      const Offset(.82, .10),
-      const Offset(.88, .26),
-    ]) {
-      canvas.drawCircle(Offset(size.width * p.dx, size.height * p.dy), 5 + math.sin(p.dx * 10).abs() * 3, bubble);
-    }
+    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(_PixelPet old) => old.image != image || old.shell != shell ||
+      old.frame != frame || old.days != days || old.phase != phase || old.snack != snack;
 }

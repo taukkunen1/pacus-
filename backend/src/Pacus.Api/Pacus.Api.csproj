@@ -9,7 +9,7 @@
 
   <ItemGroup>
     <!-- CVE-2026-128145: pin patched transitive cryptography package. -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageReference Include="SharpCompress" Version="0.50.4" />
     <PackageReference Include="Snappier" Version="1.3.1" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />

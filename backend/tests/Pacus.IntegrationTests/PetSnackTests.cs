@@ -8,10 +8,12 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
     [Fact]
     public void LegacyIntegerEntriesRemainReadable()
     {
-        var map = MongoDB.Bson.Serialization.BsonClassMap.LookupClassMap(typeof(Pacus.Domain.Entities.PointTransaction));
+        // Start the app before BSON freezes the shared class map with default field names.
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
         var old = new MongoDB.Bson.BsonDocument {
-            { map.GetMemberMap("Points").ElementName, 5 },
-            { map.GetMemberMap("BalanceAfter").ElementName, 12 }
+            { "points", 5 },
+            { "balanceAfter", 12 }
         };
         var entry = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Pacus.Domain.Entities.PointTransaction>(old);
         Assert.Equal(5m, entry.Points);

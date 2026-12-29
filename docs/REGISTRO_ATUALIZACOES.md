@@ -1,5 +1,10 @@
 # Registro de atualizações
 
+## 2026-12-29 — Lanches após a rotina da manhã
+
+- O botão de lanche depende da conclusão de todas as tarefas ativas da manhã no dia da família. Sem tarefas pela manhã, o lanche fica disponível. O servidor verifica novamente antes de cobrar cada porção.
+- O teste HTTP cobre uma manhã vazia, conclusão parcial, saldo preservado, tarde pendente e nova tarefa antes da segunda porção. Validação pelo CI do PR. Sem execução local de Flutter ou .NET neste ambiente.
+
 ## 2026-12-22 — Meus lembretes e nomes dos pets
 
 - Avisos opcionais do perfil infantil no navegador ativo, sem notificações externas. Mensagem, horário e redução são locais. A rotina privada e o diário continuam em memória.

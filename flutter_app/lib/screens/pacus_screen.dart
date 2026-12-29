@@ -94,6 +94,13 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
   Future<void> _loadCompanion() async {
     try {
       final data = await widget.api.getMap('/pacus/companions/turtle');
+      // The web and API releases can reach production at different times.
+      if (data['morningComplete'] == null) {
+        final today = await widget.api.getToday();
+        data['morningComplete'] = today.date == data['mealDay'] &&
+            today.tasks.every((task) => task.isDeleted ||
+                task.period.toLowerCase() != 'morning' || task.isDone);
+      }
       if (mounted) setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
     } catch (e) {
       if (mounted) setState(() => _companionError = e.toString());
@@ -118,6 +125,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       if (!mounted || confirmed != true) return;
       final data = await widget.api.postMap('/pacus/companions/turtle', {});
       if (mounted) setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
+      if (mounted && data['morningComplete'] == null) await _loadCompanion();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -276,6 +284,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       final data = await widget.api.postMap('/pacus/egg/${species[i]}', {});
       if (!mounted) return;
       setState(() { _receivedAt = DateTime.now(); _companion = data; _companionError = null; });
+      if (mounted && data['morningComplete'] == null) await _loadCompanion();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -354,7 +363,8 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
       final data = await widget.api.postMap(path, {});
       if (!mounted) return;
       setState(() { _receivedAt = DateTime.now(); _companion = data; });
-      if (!_paused && !MediaQuery.disableAnimationsOf(context)) snack.forward(from: 0);
+      if (mounted && data['morningComplete'] == null) await _loadCompanion();
+      if (mounted && !_paused && !MediaQuery.disableAnimationsOf(context)) snack.forward(from: 0);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));

@@ -32,7 +32,7 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     _decodePets();
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!_foreground || !mounted) return;
-      if (_served > 0 && _companion?['mealDay'] != DateTime.now().toIso8601String().split('T').first &&
+      if (_companion != null && _companion?['mealDay'] != DateTime.now().toIso8601String().split('T').first &&
           !_choosing && !_feeding && !_loading && !_buyingCompanion) {
         _loadCompanion();
       } else {
@@ -343,8 +343,10 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
     }
   }
 
+  bool get _morningComplete => _companion?['morningComplete'] == true;
+
   Future<void> _feed() async {
-    if (_feeding || _loading || _buyingCompanion || _served >= _limit) return;
+    if (!_morningComplete || _feeding || _loading || _buyingCompanion || _served >= _limit) return;
     setState(() => _feeding = true);
     try {
       final date = _companion?['mealDay'];
@@ -486,13 +488,15 @@ class _PacusScreenState extends State<PacusScreen> with TickerProviderStateMixin
         Text('Lanches de hoje: $_served de $_limit', textAlign: TextAlign.center),
       if (ready && cost != null)
         FilledButton(
-          onPressed: canPay && !_choosing && !fed && !_feeding && !_buyingCompanion ? _feed : null,
+          onPressed: _morningComplete && canPay && !_choosing && !fed && !_feeding && !_buyingCompanion ? _feed : null,
           child: Text(_feeding ? 'Servindo…' : fed ? 'Lanches de hoje servidos' :
-            !online ? 'Atualize para servir' : !canPay ? 'Saldo insuficiente' :
+            !online || _companion?['morningComplete'] == null ? 'Atualize para servir' :
+            !_morningComplete ? 'Conclua as tarefas da manhã para liberar o lanche' :
+            !canPay ? 'Saldo insuficiente' :
             "Dar ${_served + 1}º lanche${both ? ' aos dois' : ''} · ${cost.toString().replaceAll('.', ',')} PP"),
         ),
-      if (_companionError != null && turtle != null)
-        TextButton(onPressed: _load, child: const Text('Atualizar saldo')),
+      if (!_loading && (_companionError != null || (ready && !fed && !_morningComplete)))
+        TextButton(onPressed: _load, child: const Text('Atualizar rotina e saldo')),
       const SizedBox(height: 6),
       Text(ready ? (_limit == 2
           ? 'Cada lanche vale para todos os pets nascidos e dá 12 horas de saciedade. Eles crescem e nunca morrem, mesmo com fome.'

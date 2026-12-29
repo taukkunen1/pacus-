@@ -8,10 +8,12 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
     [Fact]
     public void LegacyIntegerEntriesRemainReadable()
     {
-        var map = MongoDB.Bson.Serialization.BsonClassMap.LookupClassMap(typeof(Pacus.Domain.Entities.PointTransaction));
+        // Start the app before BSON freezes the shared class map with default field names.
+        using var factory = new PacusApiFactory(_mongo.ConnectionString);
+        using var client = factory.CreateClient();
         var old = new MongoDB.Bson.BsonDocument {
-            { map.GetMemberMap("Points").ElementName, 5 },
-            { map.GetMemberMap("BalanceAfter").ElementName, 12 }
+            { "points", 5 },
+            { "balanceAfter", 12 }
         };
         var entry = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<Pacus.Domain.Entities.PointTransaction>(old);
         Assert.Equal(5m, entry.Points);
@@ -117,6 +119,32 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
         var second = $"{feed}?day={date}&portion=2";
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(second, new { })).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(feed + "?day=2000-01-01", new { })).StatusCode);
+        Assert.True(snapshot.GetProperty("morningComplete").GetBoolean());
+        async Task<string> AddTask(string title, string period)
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/daily-tasks", new
+            {
+                title, description = "Rotina", type = "expected", period, points = 0
+            });
+            response.EnsureSuccessStatusCode();
+            var routine = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return routine.GetProperty("tasks").EnumerateArray()
+                .Single(task => task.GetProperty("title").GetString() == title)
+                .GetProperty("id").GetString()!;
+        }
+
+        await AddTask("Ler", "afternoon");
+        var breakfast = await AddTask("Tomar café", "morning");
+        var bed = await AddTask("Arrumar a cama", "morning");
+        (await client.PostAsync($"/api/v1/daily-tasks/{breakfast}/complete", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(first, new { })).StatusCode);
+        var locked = await client.GetFromJsonAsync<JsonElement>("/api/v1/pacus/companions/turtle");
+        Assert.False(locked.GetProperty("morningComplete").GetBoolean());
+        Assert.Equal(5m, locked.GetProperty("balance").GetDecimal());
+        Assert.Equal(0, locked.GetProperty("mealsServed").GetInt32());
+        (await client.PostAsync($"/api/v1/daily-tasks/{bed}/complete", null)).EnsureSuccessStatusCode();
+        var unlocked = await client.GetFromJsonAsync<JsonElement>("/api/v1/pacus/companions/turtle");
+        Assert.True(unlocked.GetProperty("morningComplete").GetBoolean());
         var responses = await Task.WhenAll(client.PostAsJsonAsync(first, new { }),
             client.PostAsJsonAsync(first, new { }));
         foreach (var response in responses)
@@ -131,6 +159,9 @@ public class PetSnackTests : IClassFixture<MongoIntegrationFixture>
             Assert.Equal(4.9m, result.GetProperty("balance").GetDecimal());
             Assert.Equal(JsonValueKind.Null, result.GetProperty("animal").ValueKind);
         }
+        var extra = await AddTask("Guardar o pijama", "morning");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PostAsJsonAsync(second, new { })).StatusCode);
+        (await client.PostAsync($"/api/v1/daily-tasks/{extra}/complete", null)).EnsureSuccessStatusCode();
         var seconds = await Task.WhenAll(client.PostAsJsonAsync(second, new { }),
             client.PostAsJsonAsync(second, new { }));
         foreach (var response in seconds)

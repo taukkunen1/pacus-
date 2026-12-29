@@ -19,6 +19,7 @@ public class CompanionController(
     IPacusRepository pacusRepository,
     IPointTransactionRepository points,
     IDailyRoutineRepository routines,
+    IDailyRoutineService routineService,
     IFamilyTimezoneService timezone,
     ICurrentUserService user) : ControllerBase
 {
@@ -133,6 +134,15 @@ public class CompanionController(
     private static bool Hatched(PacusStage stage) =>
         stage is PacusStage.Baby or PacusStage.Young or PacusStage.Adult;
 
+    private async Task<bool> MorningCompleteAsync(string date, string familyTimezone)
+    {
+        // Include recurring tasks even when the pets page is opened first today.
+        var today = await routineService.GetOrCreateTodayAsync(user.FamilyId, familyTimezone);
+        return today.Date == date && !today.Tasks.Any(task =>
+            task.DeletedAt is null && task.Period == TaskPeriod.Morning &&
+            task.Status != TaskItemStatus.Done);
+    }
+
     [HttpPost("~/api/v1/pacus/feed")]
     public async Task<IActionResult> Feed([FromQuery] int portion = 1, [FromQuery] string? day = null)
     {
@@ -148,7 +158,8 @@ public class CompanionController(
 
         if (portion is < 1 or > MealLimit)
             return BadRequest(new { error = "São dois lanches por dia." });
-        var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(family));
+        var familyTimezone = await timezone.GetTimezoneAsync(family);
+        var date = TimezoneHelper.GetOperationalDate(familyTimezone);
         if (day != null && day != date)
             return Conflict(new { error = "O dia mudou. Confira as porções e toque novamente." });
         if (portion == 2 && await points.GetByIdForFamilyAsync(family, SnackId(date, 1)) is null)
@@ -161,6 +172,9 @@ public class CompanionController(
             if (await points.GetByIdForFamilyAsync(family, legacy) is not null)
                 return Ok(await BuildResponseAsync(purchase));
         }
+        if (!await MorningCompleteAsync(date, familyTimezone))
+            return Conflict(new { error = "Conclua as tarefas da manhã para liberar o lanche." });
+
         var id = SnackId(date, portion);
         await points.CreateAsync(new PointTransaction
         {
@@ -174,7 +188,9 @@ public class CompanionController(
 
     private async Task<object> BuildResponseAsync(PointTransaction? purchase)
     {
-        var date = TimezoneHelper.GetOperationalDate(await timezone.GetTimezoneAsync(user.FamilyId));
+        var familyTimezone = await timezone.GetTimezoneAsync(user.FamilyId);
+        var date = TimezoneHelper.GetOperationalDate(familyTimezone);
+        var morningComplete = await MorningCompleteAsync(date, familyTimezone);
         var meal = await points.LastMealAsync(user.FamilyId);
         var served = await points.GetByIdForFamilyAsync(user.FamilyId, SnackId(date, 2)) is not null ? 2 :
             await points.GetByIdForFamilyAsync(user.FamilyId, SnackId(date, 1)) is not null ? 1 : 0;
@@ -190,7 +206,7 @@ public class CompanionController(
         return new
         {
             cost = Cost, balance, fedToday, snackCost = SnackCost,
-            mealDay = date, mealsServed = served, mealLimit = MealLimit, satietyDuration = SatietySeconds,
+            morningComplete, mealDay = date, mealsServed = served, mealLimit = MealLimit, satietyDuration = SatietySeconds,
             satietySeconds = remaining, hasEaten = meal is not null,
             companion = choice is null ? null : new
             {
